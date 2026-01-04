@@ -64,6 +64,7 @@ fn kernel_main(_boot_info: &'static mut BootInfo) -> ! {
 }
 
 #[panic_handler]
-fn panic(_info: &PanicInfo) -> ! {
+fn panic(info: &PanicInfo) -> ! {
+    kprintln!("PANIC: {}", info);
     loop {}
 }
