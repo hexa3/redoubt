@@ -1,3 +1,11 @@
+[package]
+name = "redoubt-build"
+version = "0.1.0"
+edition = "2021"
+
+[build-dependencies]
+bootloader = { version = "0.11", default-features = false, features = ["bios"] }
+os-kernel = { path = "kernel", artifact = "bin", target = "x86_64-unknown-none" }
+
 [workspace]
 members = ["kernel"]
-resolver = "2"
