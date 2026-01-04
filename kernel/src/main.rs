@@ -1,12 +1,19 @@
 #![no_std]
 #![no_main]
 
+use bootloader_api::config::{BootloaderConfig, Mapping};
 use bootloader_api::{entry_point, BootInfo};
 use core::arch::asm;
 use core::fmt;
 use core::panic::PanicInfo;
 
-entry_point!(kernel_main);
+pub static BOOTLOADER_CONFIG: BootloaderConfig = {
+    let mut config = BootloaderConfig::new_default();
+    config.mappings.framebuffer = Mapping::Dynamic;
+    config
+};
+
+entry_point!(kernel_main, config = &BOOTLOADER_CONFIG);
 
 fn outb(port: u16, val: u8) {
     unsafe { asm!("out dx, al", in("dx") port, in("al") val) }
@@ -60,6 +67,10 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
     kprintln!("hello from my os!!");
     for r in boot_info.memory_regions.iter() {
         kprintln!("region {:#x} - {:#x} {:?}", r.start, r.end, r.kind);
+    }
+    if let Some(fb) = boot_info.framebuffer.as_mut() {
+        let info = fb.info();
+        kprintln!("framebuffer {}x{}", info.width, info.height);
     }
     loop {}
 }
