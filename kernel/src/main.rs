@@ -41,7 +41,7 @@ impl fmt::Write for SerialWriter {
 
 pub fn _print(args: fmt::Arguments) {
     use core::fmt::Write;
-    let _ = SerialWriter.writ_fmt(args);
+    let _ = SerialWriter.write_fmt(args);
 }
 
 #[macro_export]
