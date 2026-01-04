@@ -56,10 +56,11 @@ macro_rules! kprintln {
     ($($arg:tt)*) => {{ $crate::kprint!("{}\n", format_args!($($arg)*)); }};
 }
 
-fn kernel_main(_boot_info: &'static mut BootInfo) -> ! {
+fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
     kprintln!("hello from my os!!");
-    let x = 42;
-    kprintln!("number test: {}", x);
+    for r in boot_info.memory_regions.iter() {
+        kprintln!("region {:#x} - {:#x} {:?}", r.start, r.end, r.kind);
+    }
     loop {}
 }
 
