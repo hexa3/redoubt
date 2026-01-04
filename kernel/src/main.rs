@@ -3,6 +3,7 @@
 
 use bootloader_api::{entry_point, BootInfo};
 use core::arch::asm;
+use core::fmt;
 use core::panic::PanicInfo;
 
 entry_point!(kernel_main);
@@ -29,9 +30,36 @@ fn serial_print(s: &str) {
     }
 }
 
+struct SerialWriter;
+
+impl fmt::Write for SerialWriter {
+    fn write_str(&mut self, s: &str) -> fmt::Result {
+        serial_print(s);
+        Ok(())
+    }
+}
+
+pub fn _print(args: fmt::Arguments) {
+    use core::fmt::Write;
+    let _ = SerialWriter.writ_fmt(args);
+}
+
+#[macro_export]
+macro_rules! kprint {
+    ($($arg:tt)*) => {{
+        $crate::_print(format_args!($($arg)*));
+    }};
+}
+
+#[macro_export]
+macro_rules! kprintln {
+    ($($arg:tt)*) => {{ $crate::kprint!("{}\n", format_args!($($arg)*)); }};
+}
+
 fn kernel_main(_boot_info: &'static mut BootInfo) -> ! {
-    serial_print("hello from my os!!\n");
-    serial_print("it works\n");
+    kprintln!("hello from my os!!");
+    let x = 42;
+    kprintln!("number test: {}", x);
     loop {}
 }
 
