@@ -80,15 +80,6 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
             buf[i + 2] = 0x80;
             i += info.bytes_per_pixel;
         }
-        // draw a white box
-        for y in 100..200 {
-            for x in 100..300 {
-                let idx = (y * info.width + x) * info.bytes_per_pixel;
-                buf[idx] = 0xff;
-                buf[idx + 1] = 0xff;
-                buf[idx + 2] = 0xff;
-            }
-        }
     }
     loop {}
 }
