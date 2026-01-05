@@ -71,6 +71,15 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
     if let Some(fb) = boot_info.framebuffer.as_mut() {
         let info = fb.info();
         kprintln!("framebuffer {}x{}", info.width, info.height);
+        // dark blue background
+        let buf = fb.buffer_mut();
+        let mut i = 0;
+        while i < buf.len() {
+            buf[i] = 0x00;
+            buf[i + 1] = 0x00;
+            buf[i + 2] = 0x80;
+            i += info.bytes_per_pixel;
+        }
     }
     loop {}
 }
