@@ -1,6 +1,8 @@
 #![no_std]
 #![no_main]
 
+mod font;
+
 use bootloader_api::config::{BootloaderConfig, Mapping};
 use bootloader_api::{entry_point, BootInfo};
 use core::arch::asm;
