@@ -4,6 +4,7 @@
 mod font;
 
 use bootloader_api::config::{BootloaderConfig, Mapping};
+use bootloader_api::info::FrameBufferInfo;
 use bootloader_api::{entry_point, BootInfo};
 use core::arch::asm;
 use core::fmt;
@@ -65,6 +66,20 @@ macro_rules! kprintln {
     ($($arg:tt)*) => {{ $crate::kprint!("{}\n", format_args!($($arg)*)); }};
 }
 
+fn draw_char(buf: &mut [u8], info: &FrameBufferInfo, x: usize, y: usize, ch: u8) {
+    let g = ch as usize;
+    for gy in 0..8 {
+        let bits = font::FONT8X8[g * 8 + gy];
+        for gx in 0..8 {
+            let idx = ((y + gy) * info.width + (x + gx)) * info.bytes_per_pixel;
+            let c = if bits & (0x80 >> gx) != 0 { 0xc8 } else { 0x00 };
+            buf[idx] = c;
+            buf[idx + 1] = c;
+            buf[idx + 2] = c;
+        }
+    }
+}
+
 fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
     kprintln!("hello from my os!!");
     for r in boot_info.memory_regions.iter() {
@@ -82,6 +97,7 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
             buf[i + 2] = 0x80;
             i += info.bytes_per_pixel;
         }
+        draw_char(buf, &info, 10, 10, b'A');
     }
     loop {}
 }
