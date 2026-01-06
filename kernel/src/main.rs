@@ -49,9 +49,19 @@ impl fmt::Write for SerialWriter {
     }
 }
 
+struct FbWriter;
+
+impl fmt::Write for FbWriter {
+    fn write_str(&mut self, s: &str) -> fmt::Result {
+        fb_print(s);
+        Ok(())
+    }
+}
+
 pub fn _print(args: fmt::Arguments) {
     use core::fmt::Write;
     let _ = SerialWriter.write_fmt(args);
+    let _ = FbWriter.write_fmt(args);
 }
 
 #[macro_export]
@@ -82,6 +92,11 @@ fn fb_print(s: &str) {
             None => return,
         };
         for c in s.bytes() {
+            if c == b'\n' {
+                COL = 0;
+                ROW += 1;
+                continue;
+            }
             draw_char(buf, &info, COL * 8, ROW * 8, c);
             COL += 1;
         }
@@ -129,7 +144,7 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
             FB_INFO = Some(info);
             FB_BUF = Some(buf);
         }
-        fb_print("HELLO FROM REDOUBT");
+        kprintln!("HELLO FROM REDOUBT");
     }
     loop {}
 }
