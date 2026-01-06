@@ -97,7 +97,10 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
             buf[i + 2] = 0x80;
             i += info.bytes_per_pixel;
         }
-        draw_char(buf, &info, 10, 10, b'A');
+        let msg = "HELLO FROM REDOUBT";
+        for (i, c) in msg.bytes().enumerate() {
+            draw_char(buf, &info, 10 + i * 8, 10, c);
+        }
     }
     loop {}
 }
