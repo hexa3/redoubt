@@ -66,6 +66,28 @@ macro_rules! kprintln {
     ($($arg:tt)*) => {{ $crate::kprint!("{}\n", format_args!($($arg)*)); }};
 }
 
+static mut FB_BUF: Option<&'static mut [u8]> = None;
+static mut FB_INFO: Option<FrameBufferInfo> = None;
+static mut COL: usize = 0;
+static mut ROW: usize = 0;
+
+fn fb_print(s: &str) {
+    unsafe {
+        let info = match FB_INFO {
+            Some(i) => i,
+            None => return,
+        };
+        let buf = match FB_BUF.as_mut() {
+            Some(b) => b,
+            None => return,
+        };
+        for c in s.bytes() {
+            draw_char(buf, &info, COL * 8, ROW * 8, c);
+            COL += 1;
+        }
+    }
+}
+
 fn draw_char(buf: &mut [u8], info: &FrameBufferInfo, x: usize, y: usize, ch: u8) {
     let g = ch as usize;
     for gy in 0..8 {
@@ -85,11 +107,17 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
     for r in boot_info.memory_regions.iter() {
         kprintln!("region {:#x} - {:#x} {:?}", r.start, r.end, r.kind);
     }
-    if let Some(fb) = boot_info.framebuffer.as_mut() {
+    // found this way to get a 'static buffer out of boot info
+    let fb = core::mem::replace(
+        &mut boot_info.framebuffer,
+        bootloader_api::info::Optional::None,
+    )
+    .into_option();
+    if let Some(fb) = fb {
         let info = fb.info();
         kprintln!("framebuffer {}x{}", info.width, info.height);
+        let buf = fb.into_buffer();
         // dark blue background
-        let buf = fb.buffer_mut();
         let mut i = 0;
         while i < buf.len() {
             buf[i] = 0x00;
@@ -97,10 +125,11 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
             buf[i + 2] = 0x80;
             i += info.bytes_per_pixel;
         }
-        let msg = "HELLO FROM REDOUBT";
-        for (i, c) in msg.bytes().enumerate() {
-            draw_char(buf, &info, 10 + i * 8, 10, c);
+        unsafe {
+            FB_INFO = Some(info);
+            FB_BUF = Some(buf);
         }
+        fb_print("HELLO FROM REDOUBT");
     }
     loop {}
 }
