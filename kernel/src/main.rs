@@ -138,6 +138,12 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
     if let Some(fb) = fb {
         let info = fb.info();
         kprintln!("framebuffer {}x{}", info.width, info.height);
+        kprintln!(
+            "DEBUG pixel format {:?} bpp {} stride {}",
+            info.pixel_format,
+            info.bytes_per_pixel,
+            info.stride
+        );
         let buf = fb.into_buffer();
         // dark blue background
         let mut i = 0;
