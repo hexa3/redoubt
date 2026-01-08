@@ -32,3 +32,13 @@ impl Write for Serial {
 }
 
 pub static SERIAL: Mutex<Serial> = Mutex::new(Serial);
+
+pub fn init() {
+    port_out(COM1 + 1, 0x00); // turn off uart interrupts
+    port_out(COM1 + 3, 0x80); // DLAB on
+    port_out(COM1, 0x01); // divisor = 1 -> 115200 baud
+    port_out(COM1 + 1, 0x00);
+    port_out(COM1 + 3, 0x03); // 8N1
+    port_out(COM1 + 2, 0xc7); // FIFO on, clear
+    port_out(COM1 + 4, 0x0b); // RTS/DSR
+}
