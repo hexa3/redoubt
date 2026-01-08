@@ -99,6 +99,13 @@ fn fb_print(s: &str) {
             }
             draw_char(buf, &info, COL * 8, ROW * 8, c);
             COL += 1;
+            if COL >= info.width / 8 {
+                COL = 0;
+                ROW += 1;
+            }
+            if ROW > info.height / 8 {
+                ROW = 0;
+            }
         }
     }
 }
