@@ -104,9 +104,17 @@ fn fb_print(s: &str) {
                 ROW += 1;
             }
             if ROW > info.height / 8 {
-                ROW = 0;
+                fb_scroll(buf, &info);
+                ROW = info.height / 8;
             }
         }
+    }
+}
+
+fn fb_scroll(buf: &mut [u8], info: &FrameBufferInfo) {
+    let line = info.width * info.bytes_per_pixel * 8;
+    for i in line..buf.len() {
+        buf[i - line] = buf[i];
     }
 }
 
