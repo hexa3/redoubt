@@ -113,9 +113,8 @@ fn fb_print(s: &str) {
 
 fn fb_scroll(buf: &mut [u8], info: &FrameBufferInfo) {
     let line = info.width * info.bytes_per_pixel * 8;
-    for i in line..buf.len() {
-        buf[i - line] = buf[i];
-    }
+    // way faster than the loop
+    buf.copy_within(line.., 0);
 }
 
 fn draw_char(buf: &mut [u8], info: &FrameBufferInfo, x: usize, y: usize, ch: u8) {
