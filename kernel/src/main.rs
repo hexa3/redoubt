@@ -111,6 +111,7 @@ fn draw_char(buf: &mut [u8], info: &FrameBufferInfo, x: usize, y: usize, ch: u8)
 }
 
 fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
+    serial::init();
     kprintln!("hello from my os!!");
     for r in boot_info.memory_regions.iter() {
         kprintln!("region {:#x} - {:#x} {:?}", r.start, r.end, r.kind);
