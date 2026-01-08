@@ -19,19 +19,10 @@ pub static BOOTLOADER_CONFIG: BootloaderConfig = {
 
 entry_point!(kernel_main, config = &BOOTLOADER_CONFIG);
 
-struct FbWriter;
-
-impl fmt::Write for FbWriter {
-    fn write_str(&mut self, s: &str) -> fmt::Result {
-        fb_print(s);
-        Ok(())
-    }
-}
-
 pub fn _print(args: fmt::Arguments) {
     use core::fmt::Write;
     let _ = serial::SERIAL.lock().write_fmt(args);
-    let _ = FbWriter.write_fmt(args);
+    let _ = fbcon::FbWriter.write_fmt(args);
 }
 
 #[macro_export]
@@ -44,41 +35,6 @@ macro_rules! kprint {
 #[macro_export]
 macro_rules! kprintln {
     ($($arg:tt)*) => {{ $crate::kprint!("{}\n", format_args!($($arg)*)); }};
-}
-
-static mut FB_BUF: Option<&'static mut [u8]> = None;
-static mut FB_INFO: Option<FrameBufferInfo> = None;
-static mut COL: usize = 0;
-static mut ROW: usize = 0;
-
-fn fb_print(s: &str) {
-    unsafe {
-        let info = match FB_INFO {
-            Some(i) => i,
-            None => return,
-        };
-        let buf = match FB_BUF.as_mut() {
-            Some(b) => b,
-            None => return,
-        };
-        for c in s.bytes() {
-            if c == b'\n' {
-                COL = 0;
-                ROW += 1;
-                continue;
-            }
-            fbcon::draw_char(buf, &info, COL * 8, ROW * 8, c);
-            COL += 1;
-            if COL >= info.width / 8 {
-                COL = 0;
-                ROW += 1;
-            }
-            if ROW > info.height / 8 {
-                fbcon::fb_scroll(buf, &info);
-                ROW = info.height / 8;
-            }
-        }
-    }
 }
 
 fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
@@ -112,8 +68,8 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
             i += info.bytes_per_pixel;
         }
         unsafe {
-            FB_INFO = Some(info);
-            FB_BUF = Some(buf);
+            fbcon::FB_INFO = Some(info);
+            fbcon::FB_BUF = Some(buf);
         }
         kprintln!("HELLO FROM REDOUBT");
     }

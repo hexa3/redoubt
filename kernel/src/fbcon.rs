@@ -1,3 +1,5 @@
+use core::fmt;
+
 use bootloader_api::info::FrameBufferInfo;
 
 use crate::font;
@@ -29,5 +31,49 @@ pub fn draw_char(buf: &mut [u8], info: &FrameBufferInfo, x: usize, y: usize, ch:
             buf[idx + 1] = c;
             buf[idx + 2] = c;
         }
+    }
+}
+
+static mut FB_BUF: Option<&'static mut [u8]> = None;
+static mut FB_INFO: Option<FrameBufferInfo> = None;
+static mut COL: usize = 0;
+static mut ROW: usize = 0;
+
+fn fb_print(s: &str) {
+    unsafe {
+        let info = match FB_INFO {
+            Some(i) => i,
+            None => return,
+        };
+        let buf = match FB_BUF.as_mut() {
+            Some(b) => b,
+            None => return,
+        };
+        for c in s.bytes() {
+            if c == b'\n' {
+                COL = 0;
+                ROW += 1;
+                continue;
+            }
+            draw_char(buf, &info, COL * 8, ROW * 8, c);
+            COL += 1;
+            if COL >= info.width / 8 {
+                COL = 0;
+                ROW += 1;
+            }
+            if ROW > info.height / 8 {
+                fb_scroll(buf, &info);
+                ROW = info.height / 8;
+            }
+        }
+    }
+}
+
+struct FbWriter;
+
+impl fmt::Write for FbWriter {
+    fn write_str(&mut self, s: &str) -> fmt::Result {
+        fb_print(s);
+        Ok(())
     }
 }
