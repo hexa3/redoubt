@@ -25,6 +25,9 @@ pub struct Serial;
 impl Write for Serial {
     fn write_str(&mut self, s: &str) -> fmt::Result {
         for b in s.bytes() {
+            if b == b'\n' {
+                serial_putc(b'\r');
+            }
             serial_putc(b);
         }
         Ok(())
