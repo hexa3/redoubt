@@ -49,9 +49,9 @@ impl Screen {
     fn newline(&mut self, cur: &mut (usize, usize)) {
         cur.0 = 0;
         cur.1 += 1;
-        if cur.1 > self.rows {
+        if cur.1 >= self.rows {
             self.scroll();
-            cur.1 = self.rows;
+            cur.1 = self.rows - 1;
         }
     }
 }
