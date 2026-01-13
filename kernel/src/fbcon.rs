@@ -29,7 +29,7 @@ impl Screen {
             let bits = FONT8X8[g * 8 + gy];
             for gx in 0..8 {
                 let on = bits & (0x80 >> gx) != 0;
-                self.put_pixel(col * 8 + gx, row * 8 + gy, if on { [0xC8, 0xC8, 0xC8] } else { [0x00, 0x00, 0x80] });
+                self.put_pixel(col * 8 + gx, row * 8 + gy, if on { FG } else { BG });
             }
         }
     }
@@ -41,7 +41,7 @@ impl Screen {
         }
         for y in (self.rows - 1) * 8..self.rows * 8 {
             for x in 0..self.info.width {
-                self.put_pixel(x, y, [0x00, 0x00, 0x80]);
+                self.put_pixel(x, y, BG);
             }
         }
     }
@@ -55,6 +55,9 @@ impl Screen {
         }
     }
 }
+
+const FG: [u8; 3] = [0xC8, 0xC8, 0xC8];
+const BG: [u8; 3] = [0x10, 0x12, 0x18];
 
 static SCREEN: spin::Once<spin::Mutex<Screen>> = spin::Once::new();
 static CURSOR: spin::Mutex<(usize, usize)> = spin::Mutex::new((0, 0));
@@ -83,7 +86,7 @@ pub fn init(fb: bootloader_api::info::FrameBuffer) {
     let mut s = SCREEN.get().unwrap().lock();
     for y in 0..s.info.height {
         for x in 0..s.info.width {
-            s.put_pixel(x, y, [0x00, 0x00, 0x80]);
+            s.put_pixel(x, y, BG);
         }
     }
 }
