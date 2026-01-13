@@ -34,8 +34,8 @@ pub fn draw_char(buf: &mut [u8], info: &FrameBufferInfo, x: usize, y: usize, ch:
     }
 }
 
-static mut FB_BUF: Option<&'static mut [u8]> = None;
-static mut FB_INFO: Option<FrameBufferInfo> = None;
+pub static mut FB_BUF: Option<&'static mut [u8]> = None;
+pub static mut FB_INFO: Option<FrameBufferInfo> = None;
 static mut COL: usize = 0;
 static mut ROW: usize = 0;
 
@@ -69,7 +69,7 @@ fn fb_print(s: &str) {
     }
 }
 
-struct FbWriter;
+pub struct FbWriter;
 
 impl fmt::Write for FbWriter {
     fn write_str(&mut self, s: &str) -> fmt::Result {
