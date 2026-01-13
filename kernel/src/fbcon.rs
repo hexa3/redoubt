@@ -2,78 +2,127 @@ use core::fmt;
 
 use bootloader_api::info::FrameBufferInfo;
 
-use crate::font;
+use crate::font::FONT8X8;
+use crate::kprintln;
 
-pub fn fb_scroll(buf: &mut [u8], info: &FrameBufferInfo) {
-    let line = info.width * info.bytes_per_pixel * 8;
-    // way faster than the loop
-    buf.copy_within(line.., 0);
-    // clear the last line
+struct Screen {
+    buf: &'static mut [u8],
+    info: FrameBufferInfo,
+    cols: usize,
+    rows: usize,
+}
+
+impl Screen {
+    fn put_pixel(&mut self, x: usize, y: usize, rgb: [u8; 3]) {
+        if x >= self.info.width || y >= self.info.height {
+            return;
+        }
+        let idx = (y * self.info.width + x) * self.info.bytes_per_pixel;
+        self.buf[idx] = rgb[0];
+        self.buf[idx + 1] = rgb[1];
+        self.buf[idx + 2] = rgb[2];
+    }
+
+    fn draw_char(&mut self, row: usize, col: usize, ch: u8) {
+        let g = (ch as usize) & 0x7f;
+        for gy in 0..8 {
+            let bits = FONT8X8[g * 8 + gy];
+            for gx in 0..8 {
+                let on = bits & (0x80 >> gx) != 0;
+                self.put_pixel(col * 8 + gx, row * 8 + gy, if on { [0xC8, 0xC8, 0xC8] } else { [0x00, 0x00, 0x80] });
+            }
+        }
+    }
+
+    fn scroll(&mut self) {
+        let line_bytes = self.info.width * self.info.bytes_per_pixel * 8;
+        if self.buf.len() > line_bytes {
+            self.buf.copy_within(line_bytes.., 0);
+        }
+        for y in (self.rows - 1) * 8..self.rows * 8 {
+            for x in 0..self.info.width {
+                self.put_pixel(x, y, [0x00, 0x00, 0x80]);
+            }
+        }
+    }
+
+    fn newline(&mut self, cur: &mut (usize, usize)) {
+        cur.0 = 0;
+        cur.1 += 1;
+        if cur.1 > self.rows {
+            self.scroll();
+            cur.1 = self.rows;
+        }
+    }
+}
+
+static SCREEN: spin::Once<spin::Mutex<Screen>> = spin::Once::new();
+static CURSOR: spin::Mutex<(usize, usize)> = spin::Mutex::new((0, 0));
+
+pub fn init(fb: bootloader_api::info::FrameBuffer) {
+    let info = fb.info();
+    let cols = info.width / 8;
     let rows = info.height / 8;
-    for y in (rows - 1) * 8..rows * 8 {
-        for x in 0..info.width {
-            let idx = (y * info.width + x) * info.bytes_per_pixel;
-            buf[idx] = 0x00;
-            buf[idx + 1] = 0x00;
-            buf[idx + 2] = 0x80;
+    // 'static thanks to into_buffer, the bootloader mapping never goes away
+    let buf: &'static mut [u8] = fb.into_buffer();
+    kprintln!(
+        "DEBUG pixel format {:?} bpp {} stride {}",
+        info.pixel_format,
+        info.bytes_per_pixel,
+        info.stride
+    );
+    SCREEN.call_once(|| {
+        spin::Mutex::new(Screen {
+            buf,
+            info,
+            cols,
+            rows,
+        })
+    });
+    // clear to the background now that the screen is ours
+    let mut s = SCREEN.get().unwrap().lock();
+    for y in 0..s.info.height {
+        for x in 0..s.info.width {
+            s.put_pixel(x, y, [0x00, 0x00, 0x80]);
         }
     }
 }
 
-pub fn draw_char(buf: &mut [u8], info: &FrameBufferInfo, x: usize, y: usize, ch: u8) {
-    let g = ch as usize;
-    for gy in 0..8 {
-        let bits = font::FONT8X8[g * 8 + gy];
-        for gx in 0..8 {
-            let idx = ((y + gy) * info.width + (x + gx)) * info.bytes_per_pixel;
-            let c = if bits & (0x80 >> gx) != 0 { 0xc8 } else { 0x00 };
-            buf[idx] = c;
-            buf[idx + 1] = c;
-            buf[idx + 2] = c;
-        }
-    }
-}
-
-pub static mut FB_BUF: Option<&'static mut [u8]> = None;
-pub static mut FB_INFO: Option<FrameBufferInfo> = None;
-static mut COL: usize = 0;
-static mut ROW: usize = 0;
-
-fn fb_print(s: &str) {
-    unsafe {
-        let info = match FB_INFO {
-            Some(i) => i,
-            None => return,
-        };
-        let buf = match FB_BUF.as_mut() {
-            Some(b) => b,
-            None => return,
-        };
-        for c in s.bytes() {
-            if c == b'\n' {
-                COL = 0;
-                ROW += 1;
-                continue;
-            }
-            draw_char(buf, &info, COL * 8, ROW * 8, c);
-            COL += 1;
-            if COL >= info.width / 8 {
-                COL = 0;
-                ROW += 1;
-            }
-            if ROW > info.height / 8 {
-                fb_scroll(buf, &info);
-                ROW = info.height / 8;
+/// writes raw bytes
+pub fn write_bytes(bytes: &[u8]) {
+    let Some(screen_cell) = SCREEN.get() else {
+        return;
+    };
+    let mut s = screen_cell.lock();
+    let mut cur = CURSOR.lock();
+    for &b in bytes {
+        match b {
+            b'\n' => s.newline(&mut cur),
+            _ => {
+                s.draw_char(cur.1, cur.0, b);
+                cur.0 += 1;
+                if cur.0 >= s.cols {
+                    s.newline(&mut cur);
+                }
             }
         }
     }
 }
 
+/// fmt::Write for kprint! to format straight onto the screen
 pub struct FbWriter;
 
 impl fmt::Write for FbWriter {
     fn write_str(&mut self, s: &str) -> fmt::Result {
-        fb_print(s);
+        write_bytes(s.as_bytes());
         Ok(())
+    }
+}
+
+pub fn writer() -> Option<FbWriter> {
+    if SCREEN.get().is_some() {
+        Some(FbWriter)
+    } else {
+        None
     }
 }

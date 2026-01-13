@@ -6,7 +6,6 @@ mod font;
 mod serial;
 
 use bootloader_api::config::{BootloaderConfig, Mapping};
-use bootloader_api::info::FrameBufferInfo;
 use bootloader_api::{entry_point, BootInfo};
 use core::fmt;
 use core::panic::PanicInfo;
@@ -22,7 +21,9 @@ entry_point!(kernel_main, config = &BOOTLOADER_CONFIG);
 pub fn _print(args: fmt::Arguments) {
     use core::fmt::Write;
     let _ = serial::SERIAL.lock().write_fmt(args);
-    let _ = fbcon::FbWriter.write_fmt(args);
+    if let Some(mut fb) = fbcon::writer() {
+        let _ = fb.write_fmt(args);
+    }
 }
 
 #[macro_export]
@@ -50,27 +51,7 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
     )
     .into_option();
     if let Some(fb) = fb {
-        let info = fb.info();
-        kprintln!("framebuffer {}x{}", info.width, info.height);
-        kprintln!(
-            "DEBUG pixel format {:?} bpp {} stride {}",
-            info.pixel_format,
-            info.bytes_per_pixel,
-            info.stride
-        );
-        let buf = fb.into_buffer();
-        // dark blue background
-        let mut i = 0;
-        while i < buf.len() {
-            buf[i] = 0x00;
-            buf[i + 1] = 0x00;
-            buf[i + 2] = 0x80;
-            i += info.bytes_per_pixel;
-        }
-        unsafe {
-            fbcon::FB_INFO = Some(info);
-            fbcon::FB_BUF = Some(buf);
-        }
+        fbcon::init(fb);
         kprintln!("HELLO FROM REDOUBT");
     }
     loop {}
