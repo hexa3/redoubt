@@ -8,7 +8,6 @@ mod serial;
 
 use bootloader_api::config::{BootloaderConfig, Mapping};
 use bootloader_api::{entry_point, BootInfo};
-use core::fmt;
 use core::panic::PanicInfo;
 
 pub static BOOTLOADER_CONFIG: BootloaderConfig = {
@@ -18,22 +17,6 @@ pub static BOOTLOADER_CONFIG: BootloaderConfig = {
 };
 
 entry_point!(kernel_main, config = &BOOTLOADER_CONFIG);
-
-pub fn _print(args: fmt::Arguments) {
-    console::write_args(args);
-}
-
-#[macro_export]
-macro_rules! kprint {
-    ($($arg:tt)*) => {{
-        $crate::_print(format_args!($($arg)*));
-    }};
-}
-
-#[macro_export]
-macro_rules! kprintln {
-    ($($arg:tt)*) => {{ $crate::kprint!("{}\n", format_args!($($arg)*)); }};
-}
 
 fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
     serial::init();
