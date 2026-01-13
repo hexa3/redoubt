@@ -1,6 +1,7 @@
 #![no_std]
 #![no_main]
 
+mod console;
 mod fbcon;
 mod font;
 mod serial;
@@ -19,11 +20,7 @@ pub static BOOTLOADER_CONFIG: BootloaderConfig = {
 entry_point!(kernel_main, config = &BOOTLOADER_CONFIG);
 
 pub fn _print(args: fmt::Arguments) {
-    use core::fmt::Write;
-    let _ = serial::SERIAL.lock().write_fmt(args);
-    if let Some(mut fb) = fbcon::writer() {
-        let _ = fb.write_fmt(args);
-    }
+    console::write_args(args);
 }
 
 #[macro_export]
