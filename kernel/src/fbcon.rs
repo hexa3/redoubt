@@ -1,6 +1,6 @@
 use core::fmt;
 
-use bootloader_api::info::FrameBufferInfo;
+use bootloader_api::info::{FrameBufferInfo, PixelFormat};
 
 use crate::font::FONT8X8;
 use crate::kprintln;
@@ -18,9 +18,27 @@ impl Screen {
             return;
         }
         let idx = (y * self.info.width + x) * self.info.bytes_per_pixel;
-        self.buf[idx] = rgb[0];
-        self.buf[idx + 1] = rgb[1];
-        self.buf[idx + 2] = rgb[2];
+        match self.info.pixel_format {
+            PixelFormat::Rgb => {
+                self.buf[idx] = rgb[0];
+                if self.info.bytes_per_pixel > 1 {
+                    self.buf[idx + 1] = rgb[1];
+                }
+                if self.info.bytes_per_pixel > 2 {
+                    self.buf[idx + 2] = rgb[2];
+                }
+            }
+            _ => {
+                // BGR and anything else
+                self.buf[idx] = rgb[2];
+                if self.info.bytes_per_pixel > 1 {
+                    self.buf[idx + 1] = rgb[1];
+                }
+                if self.info.bytes_per_pixel > 2 {
+                    self.buf[idx + 2] = rgb[0];
+                }
+            }
+        }
     }
 
     fn draw_char(&mut self, row: usize, col: usize, ch: u8) {
