@@ -98,6 +98,12 @@ pub fn write_bytes(bytes: &[u8]) {
     for &b in bytes {
         match b {
             b'\n' => s.newline(&mut cur),
+            0x08 => {
+                if cur.0 > 0 {
+                    cur.0 -= 1;
+                    s.draw_char(cur.1, cur.0, b' ');
+                }
+            }
             _ => {
                 s.draw_char(cur.1, cur.0, b);
                 cur.0 += 1;
