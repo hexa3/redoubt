@@ -19,3 +19,15 @@ pub fn write_args(args: fmt::Arguments) {
 pub fn write_str(s: &str) {
     write_args(format_args!("{s}"));
 }
+
+#[macro_export]
+macro_rules! kprint {
+    ($($arg:tt)*) => {{
+        $crate::console::write_args(format_args!($($arg)*));
+    }};
+}
+
+#[macro_export]
+macro_rules! kprintln {
+    ($($arg:tt)*) => {{ $crate::kprint!("{}\n", format_args!($($arg)*)); }};
+}
