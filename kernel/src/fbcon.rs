@@ -87,10 +87,14 @@ pub fn init(fb: bootloader_api::info::FrameBuffer) {
     // 'static thanks to into_buffer, the bootloader mapping never goes away
     let buf: &'static mut [u8] = fb.into_buffer();
     kprintln!(
-        "DEBUG pixel format {:?} bpp {} stride {}",
-        info.pixel_format,
+        "[redoubt] fb: buf={:#x} len={:#x} {}x{} bpp={} stride={} fmt={:?}",
+        buf.as_ptr() as usize,
+        buf.len(),
+        info.width,
+        info.height,
         info.bytes_per_pixel,
-        info.stride
+        info.stride,
+        info.pixel_format
     );
     SCREEN.call_once(|| {
         spin::Mutex::new(Screen {
