@@ -26,7 +26,7 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
     for r in boot_info.memory_regions.iter() {
         kprintln!("region {:#x} - {:#x} {:?}", r.start, r.end, r.kind);
     }
-    // found this way to get a 'static buffer out of boot info
+    // framebuffer text console, everything after this shows on screen + serial
     let fb = core::mem::replace(
         &mut boot_info.framebuffer,
         bootloader_api::info::Optional::None,
@@ -34,9 +34,18 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
     .into_option();
     if let Some(fb) = fb {
         fbcon::init(fb);
-        kprintln!("HELLO FROM REDOUBT");
+        kprintln!("[redoubt] framebuffer console up");
+    } else {
+        // serial only boot (no screen), the console macros still work
+        serial_write_line("[redoubt] no framebuffer; serial only");
     }
+
     loop {}
+}
+
+fn serial_write_line(s: &str) {
+    use core::fmt::Write;
+    let _ = write!(crate::serial::SERIAL.lock(), "{s}\n");
 }
 
 #[panic_handler]
