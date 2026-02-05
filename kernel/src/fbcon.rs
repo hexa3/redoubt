@@ -2,8 +2,7 @@ use core::fmt;
 
 use bootloader_api::info::{FrameBufferInfo, PixelFormat};
 
-use crate::font::FONT8X8;
-use crate::kprintln;
+use crate::{font::FONT8X8, kprintln};
 
 struct Screen {
     buf: &'static mut [u8],

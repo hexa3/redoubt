@@ -6,9 +6,10 @@ mod fbcon;
 mod font;
 mod serial;
 
+use core::panic::PanicInfo;
+
 use bootloader_api::config::{BootloaderConfig, Mapping};
 use bootloader_api::{entry_point, BootInfo};
-use core::panic::PanicInfo;
 
 pub static BOOTLOADER_CONFIG: BootloaderConfig = {
     let mut config = BootloaderConfig::new_default();
