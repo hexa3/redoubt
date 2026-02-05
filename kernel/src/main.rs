@@ -23,9 +23,6 @@ entry_point!(kernel_main, config = &BOOTLOADER_CONFIG);
 fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
     serial::init();
     kprintln!("hello from my os!!");
-    for r in boot_info.memory_regions.iter() {
-        kprintln!("region {:#x} - {:#x} {:?}", r.start, r.end, r.kind);
-    }
     // framebuffer text console, everything after this shows on screen + serial
     let fb = core::mem::replace(
         &mut boot_info.framebuffer,
