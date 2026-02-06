@@ -49,6 +49,8 @@ fn serial_write_line(s: &str) {
 
 #[panic_handler]
 fn panic(info: &PanicInfo) -> ! {
-    kprintln!("PANIC: {}", info);
-    loop {}
+    kprint!("[redoubt][PANIC] {info}\n");
+    loop {
+        unsafe { core::arch::asm!("hlt") }
+    }
 }
