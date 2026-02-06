@@ -4,6 +4,7 @@
 mod console;
 mod fbcon;
 mod font;
+mod frame;
 mod serial;
 
 use core::panic::PanicInfo;
@@ -38,6 +39,8 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
         // serial only boot (no screen), the console macros still work
         serial_write_line("[redoubt] no framebuffer; serial only");
     }
+
+    frame::init(&boot_info.memory_regions);
 
     loop {}
 }
