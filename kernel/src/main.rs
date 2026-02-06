@@ -41,6 +41,9 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
     }
 
     frame::init(&boot_info.memory_regions);
+    let f1 = frame::alloc_frame();
+    let f2 = frame::alloc_frame();
+    kprintln!("got frames {:?} {:?}", f1, f2);
 
     loop {}
 }
