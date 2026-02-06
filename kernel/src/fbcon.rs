@@ -1,3 +1,8 @@
+//! text console on the framebuffer the bootloader gives us.
+//!
+//! 8x8 glyphs (kernel/src/font.rs), one text cell per 8x8 pixel block.
+//! the bootloader maps the framebuffer in the kernel's higher half.
+
 use core::fmt;
 
 use bootloader_api::info::{FrameBufferInfo, PixelFormat};
