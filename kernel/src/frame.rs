@@ -6,6 +6,7 @@ pub struct FrameAllocator {
     n_regions: usize,
     cur: usize,
     next_free: u64,
+    allocated_frames: u64,
 }
 
 static mut FRAMES: FrameAllocator = FrameAllocator {
@@ -13,6 +14,7 @@ static mut FRAMES: FrameAllocator = FrameAllocator {
     n_regions: 0,
     cur: 0,
     next_free: 0,
+    allocated_frames: 0,
 };
 
 const MIN_ADDR: u64 = 0x100_000; // stay above the bios/ebda stuff
@@ -41,6 +43,7 @@ pub fn alloc_frames(count: u64) -> Option<PhysAddr> {
         if fa.next_free + (count - 1) * 4096 <= end {
             let ret = fa.next_free;
             fa.next_free += count * 4096;
+            fa.allocated_frames += count;
             return Some(PhysAddr::new(ret));
         }
         fa.cur += 1;
@@ -49,4 +52,14 @@ pub fn alloc_frames(count: u64) -> Option<PhysAddr> {
         }
     }
     None
+}
+
+/// (used, total)
+pub fn stats() -> (u64, u64) {
+    let fa = unsafe { &*(&raw const FRAMES) };
+    let mut total = 0;
+    for i in 0..fa.n_regions {
+        total += (fa.regions[i].1 - fa.regions[i].0) / 4096;
+    }
+    (fa.allocated_frames, total)
 }
