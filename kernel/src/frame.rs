@@ -40,7 +40,7 @@ pub fn alloc_frames(count: u64) -> Option<PhysAddr> {
     let fa = unsafe { &mut *(&raw mut FRAMES) };
     while fa.cur < fa.n_regions {
         let (_, end) = fa.regions[fa.cur];
-        if fa.next_free + (count - 1) * 4096 <= end {
+        if fa.next_free + count * 4096 <= end {
             let ret = fa.next_free;
             fa.next_free += count * 4096;
             fa.allocated_frames += count;
