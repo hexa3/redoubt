@@ -31,13 +31,14 @@ pub fn init(regions: &MemoryRegions) {
     fa.next_free = fa.regions[0].0;
 }
 
-pub fn alloc_frame() -> Option<PhysAddr> {
+/// Allocate `count` frames next to each other
+pub fn alloc_frames(count: u64) -> Option<PhysAddr> {
     let fa = unsafe { &mut *(&raw mut FRAMES) };
     while fa.cur < fa.n_regions {
         let (_, end) = fa.regions[fa.cur];
-        if fa.next_free <= end {
+        if fa.next_free + (count - 1) * 4096 <= end {
             let ret = fa.next_free;
-            fa.next_free += 4096;
+            fa.next_free += count * 4096;
             return Some(PhysAddr::new(ret));
         }
         fa.cur += 1;
