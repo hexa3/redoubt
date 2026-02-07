@@ -15,13 +15,15 @@ static mut FRAMES: FrameAllocator = FrameAllocator {
     next_free: 0,
 };
 
+const MIN_ADDR: u64 = 0x100_000; // stay above the bios/ebda stuff
+
 pub fn init(regions: &MemoryRegions) {
     let fa = unsafe { &mut *(&raw mut FRAMES) };
     for r in regions.iter() {
         if r.kind != MemoryRegionKind::Usable || fa.n_regions >= 32 {
             continue;
         }
-        let start = (r.start + 4095) & !4095;
+        let start = (r.start.max(MIN_ADDR) + 4095) & !4095;
         let end = r.end & !4095;
         if start < end {
             fa.regions[fa.n_regions] = (start, end);
