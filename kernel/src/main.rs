@@ -5,6 +5,7 @@ mod console;
 mod fbcon;
 mod font;
 mod frame;
+mod paging;
 mod serial;
 
 use core::panic::PanicInfo;
@@ -25,6 +26,10 @@ entry_point!(kernel_main, config = &BOOTLOADER_CONFIG);
 fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
     serial::init();
     kprintln!("[redoubt] kernel v0.1 booting");
+
+    // save the physical memory offset before anything touches memory
+    let phys_off = boot_info.physical_memory_offset.into_option().unwrap();
+    paging::set_phys_offset(phys_off);
 
     // framebuffer text console, everything after this shows on screen + serial
     let fb = core::mem::replace(
