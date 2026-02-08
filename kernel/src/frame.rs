@@ -5,7 +5,7 @@ use x86_64::PhysAddr;
 use bootloader_api::info::MemoryRegionKind;
 
 pub struct FrameAllocator {
-    regions: [(u64, u64); 32],
+    regions: [(u64, u64); MAX_REGIONS],
     n_regions: usize,
     cur: AtomicUsize,
     next_free: AtomicU64,
@@ -14,19 +14,21 @@ pub struct FrameAllocator {
 
 use core::sync::atomic::AtomicUsize;
 
+const MAX_REGIONS: usize = 32;
+const PAGE_SIZE: u64 = 4096;
 const MIN_ADDR: u64 = 0x100_000; // stay above the bios/ebda stuff
 
 static ALLOCATOR: spin::Once<spin::Mutex<FrameAllocator>> = spin::Once::new();
 
 pub fn init(regions: &bootloader_api::info::MemoryRegions) {
-    let mut regions_arr = [(0u64, 0u64); 32];
+    let mut regions_arr = [(0u64, 0u64); MAX_REGIONS];
     let mut n = 0usize;
     for r in regions.iter() {
-        if r.kind != MemoryRegionKind::Usable || n >= 32 {
+        if r.kind != MemoryRegionKind::Usable || n >= MAX_REGIONS {
             continue;
         }
-        let start = (r.start.max(MIN_ADDR) + 4095) & !4095;
-        let end = r.end & !4095;
+        let start = (r.start.max(MIN_ADDR) + PAGE_SIZE - 1) & !(PAGE_SIZE - 1);
+        let end = r.end & !(PAGE_SIZE - 1);
         if start < end {
             regions_arr[n] = (start, end);
             n += 1;
@@ -53,10 +55,10 @@ pub fn alloc_frames(count: u64) -> Option<PhysAddr> {
     while fa.cur.load(Ordering::Relaxed) < fa.n_regions {
         let cur = fa.cur.load(Ordering::Relaxed);
         let (_, end) = fa.regions[cur];
-        let aligned = (fa.next_free.load(Ordering::Relaxed) + 4095) & !4095;
-        if aligned + count * 4096 <= end {
+        let aligned = (fa.next_free.load(Ordering::Relaxed) + PAGE_SIZE - 1) & !(PAGE_SIZE - 1);
+        if aligned + count * PAGE_SIZE <= end {
             fa.next_free
-                .store(aligned + count * 4096, Ordering::Relaxed);
+                .store(aligned + count * PAGE_SIZE, Ordering::Relaxed);
             fa.allocated_frames.fetch_add(count, Ordering::Relaxed);
             return Some(PhysAddr::new(aligned));
         }
@@ -77,7 +79,7 @@ pub fn stats() -> (u64, u64) {
                 fa.allocated_frames.load(Ordering::Relaxed),
                 fa.regions[..fa.n_regions]
                     .iter()
-                    .map(|(s, e)| (e - s) / 4096)
+                    .map(|(s, e)| (e - s) / PAGE_SIZE)
                     .sum(),
             )
         }
