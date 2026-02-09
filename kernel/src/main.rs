@@ -30,6 +30,12 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
     // save the physical memory offset before anything touches memory
     let phys_off = boot_info.physical_memory_offset.into_option().unwrap();
     paging::set_phys_offset(phys_off);
+    let l4 = paging::current_pml4();
+    for (i, e) in l4.iter().enumerate() {
+        if !e.is_unused() {
+            kprintln!("l4 entry {}: {:?}", i, e);
+        }
+    }
 
     // framebuffer text console, everything after this shows on screen + serial
     let fb = core::mem::replace(
