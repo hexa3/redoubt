@@ -20,24 +20,29 @@ pub fn current_pml4() -> &'static mut PageTable {
     unsafe { &mut *(phys_to_virt(frame.start_address()).as_mut_ptr::<PageTable>()) }
 }
 
+// index into the table at some level (0 = PT, 3 = PML4)
+fn idx(v: VirtAddr, level: u64) -> usize {
+    ((v.as_u64() >> (9 * level)) & 0x1ff) as usize
+}
+
 pub fn translate(pml4_phys: PhysAddr, virt: VirtAddr) -> Option<PhysAddr> {
     let a = unsafe { &*(phys_to_virt(pml4_phys).as_ptr::<PageTable>()) };
-    let b = &a[virt.p4_index()];
+    let b = &a[idx(virt, 3)];
     if b.is_unused() {
         return None;
     }
     let c = unsafe { &*(phys_to_virt(b.addr()).as_ptr::<PageTable>()) };
-    let d = &c[virt.p3_index()];
+    let d = &c[idx(virt, 2)];
     if d.is_unused() {
         return None;
     }
     let e = unsafe { &*(phys_to_virt(d.addr()).as_ptr::<PageTable>()) };
-    let f = &e[virt.p2_index()];
+    let f = &e[idx(virt, 1)];
     if f.is_unused() {
         return None;
     }
     let g = unsafe { &*(phys_to_virt(f.addr()).as_ptr::<PageTable>()) };
-    let h = &g[virt.p1_index()];
+    let h = &g[idx(virt, 0)];
     if h.is_unused() {
         return None;
     }
