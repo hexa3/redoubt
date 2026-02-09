@@ -1,5 +1,6 @@
 use core::sync::atomic::{AtomicU64, Ordering};
 
+use x86_64::instructions::tlb;
 use x86_64::registers::control::Cr3;
 use x86_64::structures::paging::page_table::PageTableEntry;
 use x86_64::structures::paging::{PageTable, PageTableFlags, PhysFrame, Size4KiB};
@@ -60,11 +61,25 @@ fn next_table_mut(entry: &mut PageTableEntry) -> Option<&'static mut PageTable> 
     Some(table_of(entry))
 }
 
-pub fn map_page(virt: VirtAddr, phys: PhysAddr, flags: PageTableFlags) {
+/// map `virt` -> the physical page with `phys` in the address space at
+/// `pml4_phys`.
+pub fn map_page_in(
+    pml4_phys: PhysAddr,
+    virt: VirtAddr,
+    phys: PhysAddr,
+    flags: PageTableFlags,
+) -> Result<(), ()> {
     let frame = PhysFrame::<Size4KiB>::containing_address(phys);
-    let l4 = current_pml4();
-    let l3 = next_table_mut(&mut l4[virt.p4_index()]).unwrap();
-    let l2 = next_table_mut(&mut l3[virt.p3_index()]).unwrap();
-    let l1 = next_table_mut(&mut l2[virt.p2_index()]).unwrap();
+    let l4 = unsafe { &mut *(phys_to_virt(pml4_phys).as_mut_ptr::<PageTable>()) };
+    let l3 = next_table_mut(&mut l4[virt.p4_index()]).ok_or(())?;
+    let l2 = next_table_mut(&mut l3[virt.p3_index()]).ok_or(())?;
+    let l1 = next_table_mut(&mut l2[virt.p2_index()]).ok_or(())?;
     l1[virt.p1_index()].set_frame(frame, flags);
+    tlb::flush_all();
+    Ok(())
+}
+
+pub fn map_page(virt: VirtAddr, phys: PhysAddr, flags: PageTableFlags) {
+    let pml4 = Cr3::read().0.start_address();
+    map_page_in(pml4, virt, phys, flags).expect("out of frames while mapping kernel page");
 }
