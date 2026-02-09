@@ -51,6 +51,18 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
     frame::init(&boot_info.memory_regions);
     kprintln!("[redoubt] frame allocator ready");
 
+    // test mapping
+    let f = frame::alloc_frames(1).unwrap();
+    let va = x86_64::VirtAddr::new(0x5000_0000_0000);
+    paging::map_page(
+        va,
+        f,
+        x86_64::structures::paging::PageTableFlags::PRESENT
+            | x86_64::structures::paging::PageTableFlags::WRITABLE,
+    );
+    unsafe { *(va.as_mut_ptr::<u64>()) = 0xdead_beef };
+    kprintln!("mapped and wrote {:#x}", unsafe { *(va.as_ptr::<u64>()) });
+
     loop {}
 }
 
