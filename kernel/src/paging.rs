@@ -1,8 +1,12 @@
 use core::sync::atomic::{AtomicU64, Ordering};
 
 use x86_64::registers::control::Cr3;
-use x86_64::structures::paging::PageTable;
+use x86_64::structures::paging::{
+    FrameAllocator, Mapper, OffsetPageTable, Page, PageTable, PageTableFlags, PhysFrame, Size4KiB,
+};
 use x86_64::{PhysAddr, VirtAddr};
+
+use crate::frame;
 
 pub static PHYS_OFFSET: AtomicU64 = AtomicU64::new(0);
 
@@ -42,4 +46,25 @@ pub fn translate(pml4_phys: PhysAddr, virt: VirtAddr) -> Option<PhysAddr> {
         return None;
     }
     Some(h.addr() + virt.page_offset().into())
+}
+
+struct FrameAlloc;
+
+unsafe impl FrameAllocator<Size4KiB> for FrameAlloc {
+    fn allocate_frame(&mut self) -> Option<PhysFrame<Size4KiB>> {
+        frame::alloc_frames(1).map(PhysFrame::containing_address)
+    }
+}
+
+pub fn map_page(virt: VirtAddr, phys: PhysAddr, flags: PageTableFlags) {
+    let mut mapper =
+        unsafe { OffsetPageTable::new(current_pml4(), phys_to_virt(PhysAddr::new(0))) };
+    let page = Page::<Size4KiB>::containing_address(virt);
+    let frame = PhysFrame::containing_address(phys);
+    unsafe {
+        mapper
+            .map_to(page, frame, flags, &mut FrameAlloc)
+            .unwrap()
+            .flush();
+    }
 }
