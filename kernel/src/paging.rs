@@ -1,9 +1,8 @@
 use core::sync::atomic::{AtomicU64, Ordering};
 
 use x86_64::registers::control::Cr3;
-use x86_64::structures::paging::{
-    FrameAllocator, Mapper, OffsetPageTable, Page, PageTable, PageTableFlags, PhysFrame, Size4KiB,
-};
+use x86_64::structures::paging::page_table::PageTableEntry;
+use x86_64::structures::paging::{PageTable, PageTableFlags, PhysFrame, Size4KiB};
 use x86_64::{PhysAddr, VirtAddr};
 
 use crate::frame;
@@ -48,23 +47,24 @@ pub fn translate(pml4_phys: PhysAddr, virt: VirtAddr) -> Option<PhysAddr> {
     Some(h.addr() + virt.page_offset().into())
 }
 
-struct FrameAlloc;
+fn table_of(entry: &PageTableEntry) -> &'static mut PageTable {
+    let addr = phys_to_virt(entry.addr());
+    unsafe { &mut *(addr.as_mut_ptr::<PageTable>()) }
+}
 
-unsafe impl FrameAllocator<Size4KiB> for FrameAlloc {
-    fn allocate_frame(&mut self) -> Option<PhysFrame<Size4KiB>> {
-        frame::alloc_frames(1).map(PhysFrame::containing_address)
+fn next_table_mut(entry: &mut PageTableEntry) -> Option<&'static mut PageTable> {
+    if entry.is_unused() {
+        let frame = frame::alloc_frames(1)?;
+        entry.set_addr(frame, PageTableFlags::PRESENT | PageTableFlags::WRITABLE);
     }
+    Some(table_of(entry))
 }
 
 pub fn map_page(virt: VirtAddr, phys: PhysAddr, flags: PageTableFlags) {
-    let mut mapper =
-        unsafe { OffsetPageTable::new(current_pml4(), phys_to_virt(PhysAddr::new(0))) };
-    let page = Page::<Size4KiB>::containing_address(virt);
-    let frame = PhysFrame::containing_address(phys);
-    unsafe {
-        mapper
-            .map_to(page, frame, flags, &mut FrameAlloc)
-            .unwrap()
-            .flush();
-    }
+    let frame = PhysFrame::<Size4KiB>::containing_address(phys);
+    let l4 = current_pml4();
+    let l3 = next_table_mut(&mut l4[virt.p4_index()]).unwrap();
+    let l2 = next_table_mut(&mut l3[virt.p3_index()]).unwrap();
+    let l1 = next_table_mut(&mut l2[virt.p2_index()]).unwrap();
+    l1[virt.p1_index()].set_frame(frame, flags);
 }
