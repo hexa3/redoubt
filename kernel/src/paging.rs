@@ -56,14 +56,10 @@ fn table_of(entry: &PageTableEntry) -> &'static mut PageTable {
 fn next_table_mut(entry: &mut PageTableEntry) -> Option<&'static mut PageTable> {
     if entry.is_unused() {
         let frame = frame::alloc_frames(1)?;
-        let t = unsafe { &*(phys_to_virt(frame).as_ptr::<PageTable>()) };
-        for (i, e) in t.iter().enumerate() {
-            if !e.is_unused() {
-                crate::kprintln!("new table {:?} has junk at {}: {:?}", frame, i, e);
-                break;
-            }
-        }
+        let vaddr = phys_to_virt(frame).as_mut_ptr::<u8>();
+        unsafe { core::ptr::write_bytes(vaddr, 0, 4096) };
         entry.set_addr(frame, PageTableFlags::PRESENT | PageTableFlags::WRITABLE);
+        tlb::flush_all();
     }
     Some(table_of(entry))
 }
