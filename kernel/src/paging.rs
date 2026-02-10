@@ -24,6 +24,30 @@ pub fn current_pml4() -> &'static mut PageTable {
     unsafe { &mut *(phys_to_virt(frame.start_address()).as_mut_ptr::<PageTable>()) }
 }
 
+/// unmap `virt` in the address space at `pml4_phys`.
+/// only leaf entries, it never frees page table pages. freeing tables is
+/// destroy_address_space's job, and only for the user part (pml4 slot 0).
+pub fn unmap_page_in(pml4_phys: PhysAddr, virt: VirtAddr) {
+    let l4 = unsafe { &mut *(phys_to_virt(pml4_phys).as_mut_ptr::<PageTable>()) };
+    let e4 = &mut l4[virt.p4_index()];
+    if e4.is_unused() {
+        return;
+    }
+    let l3 = table_of(e4);
+    let e3 = &mut l3[virt.p3_index()];
+    if e3.is_unused() {
+        return;
+    }
+    let l2 = table_of(e3);
+    let e2 = &mut l2[virt.p2_index()];
+    if e2.is_unused() {
+        return;
+    }
+    let l1 = table_of(e2);
+    l1[virt.p1_index()].set_unused();
+    tlb::flush_all();
+}
+
 pub fn translate(pml4_phys: PhysAddr, virt: VirtAddr) -> Option<PhysAddr> {
     let a = unsafe { &*(phys_to_virt(pml4_phys).as_ptr::<PageTable>()) };
     let b = &a[virt.p4_index()];
