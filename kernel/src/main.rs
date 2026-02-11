@@ -66,6 +66,37 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
     loop {}
 }
 
+#[inline]
+unsafe fn rdmsr(msr: u32) -> u64 {
+    use core::arch::asm;
+    let hi: u32;
+    let lo: u32;
+    unsafe {
+        asm!(
+            "rdmsr",
+            in("ecx") msr,
+            out("eax") lo,
+            out("edx") hi,
+            options(nostack)
+        );
+    }
+    ((hi as u64) << 32) | lo as u64
+}
+
+#[inline]
+unsafe fn wrmsr(msr: u32, val: u64) {
+    use core::arch::asm;
+    unsafe {
+        asm!(
+            "wrmsr",
+            in("ecx") msr,
+            in("eax") (val & 0xffff_ffff) as u32,
+            in("edx") ((val >> 32) & 0xffff_ffff) as u32,
+            options(nostack)
+        );
+    }
+}
+
 fn serial_write_line(s: &str) {
     use core::fmt::Write;
     let _ = write!(crate::serial::SERIAL.lock(), "{s}\n");
