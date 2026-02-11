@@ -55,6 +55,9 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
     unsafe {
         Cr0::update(|f| f.insert(Cr0Flags::WRITE_PROTECT));
     }
+    // EFER.NXE turns on NO_EXECUTE page flags
+    let efer = unsafe { rdmsr(0xC000_0080) };
+    unsafe { wrmsr(0xC000_0080, efer | (1 << 11)) };
 
     // test mapping
     let f = frame::alloc_frames(1).unwrap();
