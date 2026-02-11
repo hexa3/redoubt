@@ -51,6 +51,11 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
     frame::init(&boot_info.memory_regions);
     kprintln!("[redoubt] frame allocator ready");
 
+    use x86_64::registers::control::{Cr0, Cr0Flags};
+    unsafe {
+        Cr0::update(|f| f.insert(Cr0Flags::WRITE_PROTECT));
+    }
+
     // test mapping
     let f = frame::alloc_frames(1).unwrap();
     let va = x86_64::VirtAddr::new(0x5000_0000_0000);
