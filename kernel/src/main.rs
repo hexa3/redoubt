@@ -63,6 +63,13 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
     heap::init();
     kprintln!("[redoubt] kernel heap up");
 
+    // smoke tests
+    let mut v = alloc::vec::Vec::new();
+    for i in 0..1000u32 {
+        v.push(i);
+    }
+    kprintln!("vec len {}", v.len());
+
     loop {}
 }
 
