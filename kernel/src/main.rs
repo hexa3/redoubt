@@ -70,7 +70,9 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
     for i in 0..1000u32 {
         v.push(i);
     }
-    kprintln!("vec len {}", v.len());
+    let sum: u32 = v.iter().sum();
+    assert_eq!(sum, 499500);
+    kprintln!("[redoubt] heap smoke test ok (sum of 0..1000 = {sum})");
 
     loop {}
 }
