@@ -6,16 +6,21 @@ use linked_list_allocator::LockedHeap;
 #[global_allocator]
 static ALLOCATOR: LockedHeap = LockedHeap::empty();
 
+pub const HEAP_BASE: u64 = 0x0000_7000_0000_0000;
+const HEAP_BYTES: u64 = 1024 * 1024;
+
 pub fn init() {
-    // 1 MiB should be plenty
-    for i in 0..256 {
-        let frame = crate::frame::alloc_frames(1).unwrap();
-        let flags = PageTableFlags::PRESENT | PageTableFlags::WRITABLE;
-        crate::paging::map_page(VirtAddr::new(0x7000_0000_0000 + i * 4096), frame, flags);
+    let pages = HEAP_BYTES / 4096;
+    let frames = crate::frame::alloc_frames(pages).unwrap();
+    let flags = PageTableFlags::PRESENT | PageTableFlags::WRITABLE;
+    for i in 0..pages {
+        let va = VirtAddr::new(HEAP_BASE + i * 4096);
+        let pa = x86_64::PhysAddr::new(frames.as_u64() + i * 4096);
+        crate::paging::map_page(va, pa, flags);
     }
     unsafe {
         ALLOCATOR
             .lock()
-            .init(0x7000_0000_0000 as *mut u8, 1024 * 1024)
+            .init(HEAP_BASE as *mut u8, HEAP_BYTES as usize)
     };
 }

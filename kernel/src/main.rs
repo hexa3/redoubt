@@ -63,7 +63,10 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
     unsafe { wrmsr(0xC000_0080, efer | (1 << 11)) };
 
     heap::init();
-    kprintln!("[redoubt] kernel heap up");
+    kprintln!(
+        "[redoubt] kernel heap up (1 MiB @ {:#x})",
+        crate::heap::HEAP_BASE
+    );
 
     // smoke tests
     let mut v = alloc::vec::Vec::new();
