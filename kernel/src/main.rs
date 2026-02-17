@@ -33,9 +33,6 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
     // save the physical memory offset before anything touches memory
     let phys_off = boot_info.physical_memory_offset.into_option().unwrap();
     paging::set_phys_offset(phys_off);
-    let cr3 = x86_64::registers::control::Cr3::read().0.start_address();
-    let test = x86_64::VirtAddr::new(kernel_main as usize as u64);
-    kprintln!("kernel_main {:?} -> {:?}", test, paging::translate(cr3, test));
 
     // framebuffer text console, everything after this shows on screen + serial
     let fb = core::mem::replace(
@@ -76,6 +73,12 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
     let sum: u32 = v.iter().sum();
     assert_eq!(sum, 499500);
     kprintln!("[redoubt] heap smoke test ok (sum of 0..1000 = {sum})");
+
+    let f = frame::alloc_frames(4).unwrap();
+    frame::free_frames(f, 4);
+    let g = frame::alloc_frames(2).unwrap();
+    kprintln!("freed {:?} got back {:?}", f, g);
+    frame::free_frames(g, 2);
 
     loop {}
 }
