@@ -96,7 +96,23 @@ pub fn free_frames(base: PhysAddr, count: u64) {
     let end = start + count * PAGE_SIZE;
     let mut fa = mutex.lock();
     fa.allocated_frames.fetch_sub(count, Ordering::Relaxed);
-    fa.free.push((start, end));
+    // keep it sorted and merge neighbours
+    let mut at = fa.free.len();
+    for (i, &(b, _e)) in fa.free.iter().enumerate() {
+        if b > start {
+            at = i;
+            break;
+        }
+    }
+    if at > 0 && fa.free[at - 1].1 == start {
+        fa.free[at - 1].1 = end;
+        return;
+    }
+    if at < fa.free.len() && fa.free[at].1 == start {
+        fa.free[at].0 = start;
+        return;
+    }
+    fa.free.insert(at, (start, end));
 }
 
 /// (frames in use, total frames), for the boot logs
