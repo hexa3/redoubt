@@ -1,5 +1,6 @@
 use core::sync::atomic::{AtomicU64, Ordering};
 
+use alloc::vec::Vec;
 use x86_64::PhysAddr;
 
 use bootloader_api::info::MemoryRegionKind;
@@ -9,6 +10,7 @@ pub struct FrameAllocator {
     n_regions: usize,
     cur: AtomicUsize,
     next_free: AtomicU64,
+    free: Vec<(u64, u64)>,
     allocated_frames: AtomicU64,
 }
 
@@ -41,6 +43,7 @@ pub fn init(regions: &bootloader_api::info::MemoryRegions) {
             n_regions: n,
             cur: AtomicUsize::new(0),
             next_free: AtomicU64::new(first_free),
+            free: Vec::new(),
             allocated_frames: AtomicU64::new(0),
         })
     });
@@ -50,7 +53,23 @@ pub fn init(regions: &bootloader_api::info::MemoryRegions) {
 pub fn alloc_frames(count: u64) -> Option<PhysAddr> {
     let mutex = ALLOCATOR.get()?;
     let count = count.max(1);
-    let fa = mutex.lock();
+    let bytes = count * PAGE_SIZE;
+    let mut fa = mutex.lock();
+
+    // reuse freed frames first
+    for i in 0..fa.free.len() {
+        let (base, end) = fa.free[i];
+        if end - base >= bytes {
+            let ret = base;
+            if end - base == bytes {
+                fa.free.remove(i);
+            } else {
+                fa.free[i] = (base + bytes, end);
+            }
+            fa.allocated_frames.fetch_add(count, Ordering::Relaxed);
+            return Some(PhysAddr::new(ret));
+        }
+    }
 
     while fa.cur.load(Ordering::Relaxed) < fa.n_regions {
         let cur = fa.cur.load(Ordering::Relaxed);
@@ -68,6 +87,16 @@ pub fn alloc_frames(count: u64) -> Option<PhysAddr> {
         }
     }
     None
+}
+
+/// give frames back
+pub fn free_frames(base: PhysAddr, count: u64) {
+    let Some(mutex) = ALLOCATOR.get() else { return };
+    let start = base.as_u64();
+    let end = start + count * PAGE_SIZE;
+    let mut fa = mutex.lock();
+    fa.allocated_frames.fetch_sub(count, Ordering::Relaxed);
+    fa.free.push((start, end));
 }
 
 /// (frames in use, total frames), for the boot logs
