@@ -89,20 +89,57 @@ pub fn alloc_frames(count: u64) -> Option<PhysAddr> {
     None
 }
 
-/// give frames back
+/// give a range of frames back. ranges next to each other get merged.
+///
+/// the caller has to own the frames it's freeing, nobody else
+/// (and not mapped anywhere else). if that's not true it's a kernel bug.
 pub fn free_frames(base: PhysAddr, count: u64) {
     let Some(mutex) = ALLOCATOR.get() else { return };
+    if count == 0 {
+        return;
+    }
     let start = base.as_u64();
-    let end = start + count * PAGE_SIZE;
+    assert_eq!(start % PAGE_SIZE, 0, "free_frames: unaligned base");
+    let bytes = count
+        .checked_mul(PAGE_SIZE)
+        .expect("free_frames: size overflow");
+    let end = start
+        .checked_add(bytes)
+        .expect("free_frames: range overflow");
     let mut fa = mutex.lock();
+    assert!(
+        fa.regions[..fa.n_regions]
+            .iter()
+            .any(|&(region_start, region_end)| start >= region_start && end <= region_end),
+        "free_frames: range outside usable memory"
+    );
+    assert!(
+        fa.allocated_frames.load(Ordering::Relaxed) >= count,
+        "free_frames: allocation accounting underflow"
+    );
     fa.allocated_frames.fetch_sub(count, Ordering::Relaxed);
-    // keep it sorted and merge neighbours
+
+    // insert sorted, merge with the one before/after if they touch
     let mut at = fa.free.len();
     for (i, &(b, _e)) in fa.free.iter().enumerate() {
         if b > start {
             at = i;
             break;
         }
+    }
+    // the free list is the record of who owns what. a double free or
+    // overlapping free panics.
+    if at > 0 {
+        assert!(
+            fa.free[at - 1].1 <= start,
+            "free_frames: overlaps preceding free range"
+        );
+    }
+    if at < fa.free.len() {
+        assert!(
+            end <= fa.free[at].0,
+            "free_frames: overlaps following free range"
+        );
     }
     // merge left
     if at > 0 && fa.free[at - 1].1 == start {
