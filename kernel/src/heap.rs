@@ -12,7 +12,7 @@ const HEAP_BYTES: u64 = 1024 * 1024;
 pub fn init() {
     let pages = HEAP_BYTES / 4096;
     let frames = crate::frame::alloc_frames(pages).unwrap();
-    let flags = PageTableFlags::PRESENT | PageTableFlags::WRITABLE;
+    let flags = PageTableFlags::PRESENT | PageTableFlags::WRITABLE | PageTableFlags::NO_EXECUTE;
     for i in 0..pages {
         let va = VirtAddr::new(HEAP_BASE + i * 4096);
         let pa = x86_64::PhysAddr::new(frames.as_u64() + i * 4096);
