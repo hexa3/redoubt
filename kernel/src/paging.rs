@@ -49,27 +49,27 @@ pub fn unmap_page_in(pml4_phys: PhysAddr, virt: VirtAddr) {
 }
 
 pub fn translate(pml4_phys: PhysAddr, virt: VirtAddr) -> Option<PhysAddr> {
-    let a = unsafe { &*(phys_to_virt(pml4_phys).as_ptr::<PageTable>()) };
-    let b = &a[virt.p4_index()];
-    if b.is_unused() {
+    let l4 = unsafe { &*(phys_to_virt(pml4_phys).as_ptr::<PageTable>()) };
+    let e4 = &l4[virt.p4_index()];
+    if e4.is_unused() {
         return None;
     }
-    let c = unsafe { &*(phys_to_virt(b.addr()).as_ptr::<PageTable>()) };
-    let d = &c[virt.p3_index()];
-    if d.is_unused() {
+    let l3 = table_of(e4);
+    let e3 = &l3[virt.p3_index()];
+    if e3.is_unused() {
         return None;
     }
-    let e = unsafe { &*(phys_to_virt(d.addr()).as_ptr::<PageTable>()) };
-    let f = &e[virt.p2_index()];
-    if f.is_unused() {
+    let l2 = table_of(e3);
+    let e2 = &l2[virt.p2_index()];
+    if e2.is_unused() {
         return None;
     }
-    let g = unsafe { &*(phys_to_virt(f.addr()).as_ptr::<PageTable>()) };
-    let h = &g[virt.p1_index()];
-    if h.is_unused() {
+    let l1 = table_of(e2);
+    let e1 = &l1[virt.p1_index()];
+    if e1.is_unused() {
         return None;
     }
-    Some(h.addr() + virt.page_offset().into())
+    Some(e1.addr() + virt.page_offset().into())
 }
 
 fn table_of(entry: &PageTableEntry) -> &'static mut PageTable {
