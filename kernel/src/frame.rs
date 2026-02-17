@@ -104,11 +104,18 @@ pub fn free_frames(base: PhysAddr, count: u64) {
             break;
         }
     }
+    // merge left
     if at > 0 && fa.free[at - 1].1 == start {
         fa.free[at - 1].1 = end;
+        // merge right too
+        if at < fa.free.len() && fa.free[at].0 == end {
+            let e = fa.free.remove(at).1;
+            fa.free[at - 1].1 = e;
+        }
         return;
     }
-    if at < fa.free.len() && fa.free[at].1 == start {
+    // merge right
+    if at < fa.free.len() && fa.free[at].0 == end {
         fa.free[at].0 = start;
         return;
     }
