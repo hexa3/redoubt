@@ -1,3 +1,4 @@
+use alloc::vec::Vec;
 use core::sync::atomic::{AtomicU64, Ordering};
 
 use x86_64::instructions::tlb;
@@ -22,6 +23,48 @@ pub fn phys_to_virt(p: PhysAddr) -> VirtAddr {
 pub fn current_pml4() -> &'static mut PageTable {
     let (frame, _) = Cr3::read();
     unsafe { &mut *(phys_to_virt(frame.start_address()).as_mut_ptr::<PageTable>()) }
+}
+
+fn table_of(entry: &PageTableEntry) -> &'static mut PageTable {
+    let addr = phys_to_virt(entry.addr());
+    unsafe { &mut *(addr.as_mut_ptr::<PageTable>()) }
+}
+
+fn next_table_mut(entry: &mut PageTableEntry) -> Option<&'static mut PageTable> {
+    if entry.is_unused() {
+        let frame = frame::alloc_frames(1)?;
+        let vaddr = phys_to_virt(frame).as_mut_ptr::<u8>();
+        unsafe { core::ptr::write_bytes(vaddr, 0, 4096) };
+        // note: no NO_EXECUTE here, NX on the middle levels applies to everything below
+        // and that would quietly make whole regions non executable.
+        entry.set_addr(frame, PageTableFlags::PRESENT | PageTableFlags::WRITABLE);
+        tlb::flush_all();
+    }
+    Some(table_of(entry))
+}
+
+/// map `virt` -> the physical page with `phys` in the address space at
+/// `pml4_phys`. the higher half has to match the kernel's mappings (see
+/// `new_address_space`).
+pub fn map_page_in(
+    pml4_phys: PhysAddr,
+    virt: VirtAddr,
+    phys: PhysAddr,
+    flags: PageTableFlags,
+) -> Result<(), ()> {
+    let frame = PhysFrame::<Size4KiB>::containing_address(phys);
+    let l4 = unsafe { &mut *(phys_to_virt(pml4_phys).as_mut_ptr::<PageTable>()) };
+    let l3 = next_table_mut(&mut l4[virt.p4_index()]).ok_or(())?;
+    let l2 = next_table_mut(&mut l3[virt.p3_index()]).ok_or(())?;
+    let l1 = next_table_mut(&mut l2[virt.p2_index()]).ok_or(())?;
+    l1[virt.p1_index()].set_frame(frame, flags);
+    tlb::flush_all();
+    Ok(())
+}
+
+pub fn map_page(virt: VirtAddr, phys: PhysAddr, flags: PageTableFlags) {
+    let pml4 = Cr3::read().0.start_address();
+    map_page_in(pml4, virt, phys, flags).expect("out of frames while mapping kernel page");
 }
 
 /// unmap `virt` in the address space at `pml4_phys`.
@@ -72,41 +115,21 @@ pub fn translate(pml4_phys: PhysAddr, virt: VirtAddr) -> Option<PhysAddr> {
     Some(e1.addr() + virt.page_offset().into())
 }
 
-fn table_of(entry: &PageTableEntry) -> &'static mut PageTable {
-    let addr = phys_to_virt(entry.addr());
-    unsafe { &mut *(addr.as_mut_ptr::<PageTable>()) }
+/// every live address space (pml4 physical addresses), including the
+/// kernel's own. kernel stacks get mapped into all of them.
+static ADDRESS_SPACES: spin::Mutex<Vec<PhysAddr>> = spin::Mutex::new(Vec::new());
+
+pub fn register_address_space(pml4: PhysAddr) {
+    ADDRESS_SPACES.lock().push(pml4);
 }
 
-fn next_table_mut(entry: &mut PageTableEntry) -> Option<&'static mut PageTable> {
-    if entry.is_unused() {
-        let frame = frame::alloc_frames(1)?;
-        let vaddr = phys_to_virt(frame).as_mut_ptr::<u8>();
-        unsafe { core::ptr::write_bytes(vaddr, 0, 4096) };
-        entry.set_addr(frame, PageTableFlags::PRESENT | PageTableFlags::WRITABLE);
-        tlb::flush_all();
-    }
-    Some(table_of(entry))
+/// switch back to the kernel's own address space (registered first at boot)
+pub fn activate_kernel_space() {
+    let spaces = ADDRESS_SPACES.lock();
+    let Some(kernel) = spaces.first().copied() else {
+        return;
+    };
+    drop(spaces);
+    unsafe { core::arch::asm!("mov cr3, {}", in(reg) kernel.as_u64(), options(nostack)) };
 }
 
-/// map `virt` -> the physical page with `phys` in the address space at
-/// `pml4_phys`.
-pub fn map_page_in(
-    pml4_phys: PhysAddr,
-    virt: VirtAddr,
-    phys: PhysAddr,
-    flags: PageTableFlags,
-) -> Result<(), ()> {
-    let frame = PhysFrame::<Size4KiB>::containing_address(phys);
-    let l4 = unsafe { &mut *(phys_to_virt(pml4_phys).as_mut_ptr::<PageTable>()) };
-    let l3 = next_table_mut(&mut l4[virt.p4_index()]).ok_or(())?;
-    let l2 = next_table_mut(&mut l3[virt.p3_index()]).ok_or(())?;
-    let l1 = next_table_mut(&mut l2[virt.p2_index()]).ok_or(())?;
-    l1[virt.p1_index()].set_frame(frame, flags);
-    tlb::flush_all();
-    Ok(())
-}
-
-pub fn map_page(virt: VirtAddr, phys: PhysAddr, flags: PageTableFlags) {
-    let pml4 = Cr3::read().0.start_address();
-    map_page_in(pml4, virt, phys, flags).expect("out of frames while mapping kernel page");
-}
