@@ -133,6 +133,38 @@ pub fn activate_kernel_space() {
     unsafe { core::arch::asm!("mov cr3, {}", in(reg) kernel.as_u64(), options(nostack)) };
 }
 
+/// free every user page under pml4 slot 0 and the pml4 frame itself
+fn free_user_subtree(pml4: PhysAddr) {
+    fn walk(table_phys: PhysAddr, level: u32) {
+        let table = unsafe { &mut *(phys_to_virt(table_phys).as_mut_ptr::<PageTable>()) };
+        for entry in table.iter_mut() {
+            if entry.is_unused() {
+                continue;
+            }
+            if level > 1 {
+                walk(entry.addr(), level - 1);
+            } else {
+                frame::free_frames(entry.addr(), 1);
+            }
+            entry.set_unused();
+        }
+    }
+    let table = unsafe { &mut *(phys_to_virt(pml4).as_mut_ptr::<PageTable>()) };
+    let e = &mut table[0];
+    if !e.is_unused() {
+        walk(e.addr(), 3);
+        e.set_unused();
+    }
+    frame::free_frames(pml4, 1);
+}
+
+/// tear down an address space: free its user frames and tables, and
+/// unregister it.
+pub fn destroy_address_space(pml4: PhysAddr) {
+    free_user_subtree(pml4);
+    ADDRESS_SPACES.lock().retain(|&p| p != pml4);
+}
+
 /// make a new address space: user range (pml4 slot 0, VAs < 512 GiB)
 /// empty, every other slot copied from the kernel's table. note: the
 /// bootloader maps our kernel at phys+2^40 => PML4 index 2, which is not
