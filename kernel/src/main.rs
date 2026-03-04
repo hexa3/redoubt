@@ -54,13 +54,8 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
     frame::init(&boot_info.memory_regions);
     kprintln!("[redoubt] frame allocator ready");
 
-    use x86_64::registers::control::{Cr0, Cr0Flags};
-    unsafe {
-        Cr0::update(|f| f.insert(Cr0Flags::WRITE_PROTECT));
-    }
-    // EFER.NXE turns on NO_EXECUTE page flags
-    let efer = unsafe { rdmsr(0xC000_0080) };
-    unsafe { wrmsr(0xC000_0080, efer | (1 << 11)) };
+    kprintln!("[redoubt] init: cr0/efer");
+    enable_write_protect_and_nxe();
 
     kprintln!("[redoubt] init: heap");
     heap::init();
@@ -82,6 +77,19 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
     paging::register_address_space(x86_64::registers::control::Cr3::read().0.start_address());
 
     loop {}
+}
+
+fn enable_write_protect_and_nxe() {
+    use x86_64::registers::control::{Cr0, Cr0Flags};
+    unsafe {
+        Cr0::update(|f| f.insert(Cr0Flags::WRITE_PROTECT));
+    }
+    // EFER.NXE turns on NO_EXECUTE page flags, SCE turns on syscall/sysret
+    const IA32_EFER: u32 = 0xC000_0080;
+    const NXE: u64 = 1 << 11;
+    const SCE: u64 = 1 << 0;
+    let cur = unsafe { rdmsr(IA32_EFER) };
+    unsafe { wrmsr(IA32_EFER, cur | NXE | SCE) };
 }
 
 #[inline]
