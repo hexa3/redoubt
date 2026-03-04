@@ -133,14 +133,16 @@ pub fn activate_kernel_space() {
     unsafe { core::arch::asm!("mov cr3, {}", in(reg) kernel.as_u64(), options(nostack)) };
 }
 
-
-/// make a new address space: user half empty, kernel half copied
+/// make a new address space: user range (pml4 slot 0, VAs < 512 GiB)
+/// empty, every other slot copied from the kernel's table. note: the
+/// bootloader maps our kernel at phys+2^40 => PML4 index 2, which is not
+/// in the higher half.
 pub fn new_address_space() -> Option<PhysAddr> {
     let new_frame = frame::alloc_frames(1)?;
     unsafe { core::ptr::write_bytes(phys_to_virt(new_frame).as_mut_ptr::<u8>(), 0, 4096) };
     let new_l4 = unsafe { &mut *(phys_to_virt(new_frame).as_mut_ptr::<PageTable>()) };
     let cur = current_pml4();
-    for i in 0..256 {
+    for i in 1..512 {
         new_l4[i] = cur[i].clone();
     }
     register_address_space(new_frame);
