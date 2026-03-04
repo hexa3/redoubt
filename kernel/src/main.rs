@@ -76,6 +76,8 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
 
     // register the kernel's own address space first
     paging::register_address_space(x86_64::registers::control::Cr3::read().0.start_address());
+    let test_space = paging::new_address_space().unwrap();
+    kprintln!("new address space at {:?}", test_space);
 
     loop {}
 }
