@@ -74,11 +74,8 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
     assert_eq!(sum, 499500);
     kprintln!("[redoubt] heap smoke test ok (sum of 0..1000 = {sum})");
 
-    let f = frame::alloc_frames(4).unwrap();
-    frame::free_frames(f, 4);
-    let g = frame::alloc_frames(2).unwrap();
-    kprintln!("freed {:?} got back {:?}", f, g);
-    frame::free_frames(g, 2);
+    // register the kernel's own address space first
+    paging::register_address_space(x86_64::registers::control::Cr3::read().0.start_address());
 
     loop {}
 }
