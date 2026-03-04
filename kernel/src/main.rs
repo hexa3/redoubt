@@ -59,6 +59,7 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
     let efer = unsafe { rdmsr(0xC000_0080) };
     unsafe { wrmsr(0xC000_0080, efer | (1 << 11)) };
 
+    kprintln!("[redoubt] init: heap");
     heap::init();
     kprintln!(
         "[redoubt] kernel heap up (1 MiB @ {:#x})",
@@ -76,9 +77,6 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
 
     // register the kernel's own address space first
     paging::register_address_space(x86_64::registers::control::Cr3::read().0.start_address());
-    let test_space = paging::new_address_space().unwrap();
-    kprintln!("new address space at {:?}", test_space);
-    paging::destroy_address_space(test_space);
 
     loop {}
 }
