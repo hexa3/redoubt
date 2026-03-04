@@ -31,7 +31,10 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
     kprintln!("[redoubt] kernel v0.1 booting");
 
     // save the physical memory offset before anything touches memory
-    let phys_off = boot_info.physical_memory_offset.into_option().unwrap();
+    let phys_off = boot_info
+        .physical_memory_offset
+        .into_option()
+        .expect("bootloader did not map physical memory");
     paging::set_phys_offset(phys_off);
 
     // framebuffer text console, everything after this shows on screen + serial
