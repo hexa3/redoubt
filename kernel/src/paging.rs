@@ -143,6 +143,7 @@ fn free_user_subtree(pml4: PhysAddr) {
             }
             if level > 1 {
                 walk(entry.addr(), level - 1);
+                // todo free the table page too?
             } else {
                 frame::free_frames(entry.addr(), 1);
             }
