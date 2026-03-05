@@ -5,11 +5,19 @@ use x86_64::PhysAddr;
 
 use bootloader_api::info::MemoryRegionKind;
 
+/// frame allocator over the memory the bootloader says is usable.
+///
+/// it first looks for a fit in the free list (ranges given back by
+/// `free_frames`), and if nothing fits it bumps from the regions nobody
+/// has used yet.
+///
+/// freed ranges stay sorted by address and get merged with their neighbours.
 pub struct FrameAllocator {
     regions: [(u64, u64); MAX_REGIONS],
     n_regions: usize,
     cur: AtomicUsize,
     next_free: AtomicU64,
+    /// free ranges (base, end), sorted by base, never touching each other
     free: Vec<(u64, u64)>,
     allocated_frames: AtomicU64,
 }
@@ -56,7 +64,7 @@ pub fn alloc_frames(count: u64) -> Option<PhysAddr> {
     let bytes = count * PAGE_SIZE;
     let mut fa = mutex.lock();
 
-    // reuse freed frames first
+    // first fit from the free list (ranges are sorted)
     for i in 0..fa.free.len() {
         let (base, end) = fa.free[i];
         if end - base >= bytes {
@@ -71,6 +79,7 @@ pub fn alloc_frames(count: u64) -> Option<PhysAddr> {
         }
     }
 
+    // nothing fit, bump out of untouched regions
     while fa.cur.load(Ordering::Relaxed) < fa.n_regions {
         let cur = fa.cur.load(Ordering::Relaxed);
         let (_, end) = fa.regions[cur];
