@@ -72,6 +72,8 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
     let sum: u32 = v.iter().sum();
     assert_eq!(sum, 499500);
     kprintln!("[redoubt] heap smoke test ok (sum of 0..1000 = {sum})");
+    let (alloc, total) = frame::stats();
+    kprintln!("[redoubt] frames after heap: {alloc}/{total}");
 
     // ---- address spaces -----------------------------------------------------
     // register the kernel's own address space first
