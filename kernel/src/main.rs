@@ -7,6 +7,7 @@ mod console;
 mod fbcon;
 mod font;
 mod frame;
+mod gdt;
 mod heap;
 mod paging;
 mod serial;
@@ -53,6 +54,9 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
 
     frame::init(&boot_info.memory_regions);
     kprintln!("[redoubt] frame allocator ready");
+
+    gdt::init();
+    kprintln!("gdt loaded");
 
     kprintln!("[redoubt] init: cr0/efer");
     enable_write_protect_and_nxe();
