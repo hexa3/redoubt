@@ -1,31 +1,66 @@
 use x86_64::instructions::tables::load_tss;
 use x86_64::registers::segmentation::{Segment, CS, DS, ES, FS, GS, SS};
-use x86_64::structures::gdt::{Descriptor, GlobalDescriptorTable};
+use x86_64::structures::gdt::{
+    Descriptor, DescriptorFlags, GlobalDescriptorTable, SegmentSelector,
+};
 use x86_64::structures::tss::TaskStateSegment;
 
-static mut GDT: GlobalDescriptorTable = GlobalDescriptorTable::new();
-static mut TSS: TaskStateSegment = TaskStateSegment::new();
-
 pub const DOUBLE_FAULT_IST: usize = 0;
+
+#[derive(Debug, Clone, Copy)]
+pub struct Selectors {
+    pub kernel_code: SegmentSelector,
+    pub kernel_data: SegmentSelector,
+    pub tss: SegmentSelector,
+}
+
+static mut TSS: TaskStateSegment = TaskStateSegment::new();
+static GDT: spin::Once<GlobalDescriptorTable> = spin::Once::new();
+static SELECTORS: spin::Once<Selectors> = spin::Once::new();
+
+pub fn selectors() -> &'static Selectors {
+    SELECTORS.get().expect("GDT not initialized")
+}
 
 pub fn init() {
     // stack for the double fault handler
     let df_stack = crate::frame::alloc_frames(8).expect("frames for IST stack");
     let df_top = x86_64::VirtAddr::new(df_stack.as_u64() + 8 * 4096);
+
     let tss = unsafe { &mut *(&raw mut TSS) };
     tss.interrupt_stack_table[DOUBLE_FAULT_IST] = df_top;
-    let gdt = unsafe { &mut *(&raw mut GDT) };
-    let kcode = gdt.append(Descriptor::kernel_code_segment());
-    let kdata = gdt.append(Descriptor::kernel_data_segment());
-    let tss_sel = gdt.append(Descriptor::tss_segment(tss));
+
+    let gdt = GDT.call_once(|| {
+        let mut table = GlobalDescriptorTable::new();
+        let kcode = table.append(Descriptor::kernel_code_segment());
+        let kdata = table.append({
+            let mut f = DescriptorFlags::USER_SEGMENT
+                | DescriptorFlags::PRESENT
+                | DescriptorFlags::WRITABLE;
+            f.remove(DescriptorFlags::LONG_MODE);
+            Descriptor::UserSegment(f.bits())
+        });
+        let tss_sel = table.append(Descriptor::tss_segment(tss));
+
+        let selectors = Selectors {
+            kernel_code: kcode,
+            kernel_data: kdata,
+            tss: tss_sel,
+        };
+        SELECTORS.call_once(|| selectors);
+        table
+    });
+
+    // order matters: gdtr first, then reload the selectors, then tr
     gdt.load();
+    let sel = selectors();
     unsafe {
-        CS::set_reg(kcode);
-        DS::set_reg(kdata);
-        ES::set_reg(kdata);
-        FS::set_reg(kdata);
-        GS::set_reg(kdata);
-        SS::set_reg(kdata);
-        load_tss(tss_sel);
+        CS::set_reg(sel.kernel_code);
+        DS::set_reg(sel.kernel_data);
+        ES::set_reg(sel.kernel_data);
+        FS::set_reg(sel.kernel_data);
+        GS::set_reg(sel.kernel_data);
+        SS::set_reg(sel.kernel_data);
     }
+    unsafe { load_tss(sel.tss) };
 }
