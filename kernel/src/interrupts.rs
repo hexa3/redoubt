@@ -12,6 +12,14 @@ extern "x86-interrupt" fn divide_error_handler(frame: InterruptStackFrame) {
     loop {}
 }
 
+extern "x86-interrupt" fn invalid_opcode_handler(frame: InterruptStackFrame) {
+    kprintln!(
+        "[redoubt] EXC #UD invalid opcode at {:#x}",
+        frame.instruction_pointer.as_u64()
+    );
+    loop {}
+}
+
 extern "x86-interrupt" fn breakpoint_handler(frame: InterruptStackFrame) {
     kprintln!(
         "[redoubt] EXC #BP breakpoint at {:#x} (continuing)",
@@ -24,6 +32,7 @@ pub fn init() {
         let mut idt = InterruptDescriptorTable::new();
         idt.breakpoint.set_handler_fn(breakpoint_handler);
         idt.divide_error.set_handler_fn(divide_error_handler);
+        idt.invalid_opcode.set_handler_fn(invalid_opcode_handler);
         idt
     });
     idt.load();
