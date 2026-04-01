@@ -1,6 +1,6 @@
 use x86_64::structures::idt::{InterruptDescriptorTable, InterruptStackFrame, PageFaultErrorCode};
 
-use crate::kprintln;
+use crate::{gdt, kprintln};
 
 static IDT: spin::Once<InterruptDescriptorTable> = spin::Once::new();
 
@@ -25,6 +25,14 @@ extern "x86-interrupt" fn breakpoint_handler(frame: InterruptStackFrame) {
         "[redoubt] EXC #BP breakpoint at {:#x} (continuing)",
         frame.instruction_pointer.as_u64()
     );
+}
+
+extern "x86-interrupt" fn double_fault_handler(frame: InterruptStackFrame, _error_code: u64) -> ! {
+    kprintln!(
+        "[redoubt] FATAL double fault at {:#x}",
+        frame.instruction_pointer.as_u64()
+    );
+    loop {}
 }
 
 extern "x86-interrupt" fn general_protection_handler(frame: InterruptStackFrame, _code: u64) {
@@ -58,6 +66,11 @@ pub fn init() {
         idt.general_protection_fault
             .set_handler_fn(general_protection_handler);
         idt.page_fault.set_handler_fn(page_fault_handler);
+        unsafe {
+            idt.double_fault
+                .set_handler_fn(double_fault_handler)
+                .set_stack_index(gdt::DOUBLE_FAULT_IST as u16);
+        }
         idt
     });
     idt.load();
