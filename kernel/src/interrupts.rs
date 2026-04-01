@@ -1,4 +1,4 @@
-use x86_64::structures::idt::{InterruptDescriptorTable, InterruptStackFrame};
+use x86_64::structures::idt::{InterruptDescriptorTable, InterruptStackFrame, PageFaultErrorCode};
 
 use crate::kprintln;
 
@@ -35,6 +35,20 @@ extern "x86-interrupt" fn general_protection_handler(frame: InterruptStackFrame,
     loop {}
 }
 
+extern "x86-interrupt" fn page_fault_handler(
+    frame: InterruptStackFrame,
+    error_code: PageFaultErrorCode,
+) {
+    let cr2 = x86_64::registers::control::Cr2::read()
+        .map(|a| a.as_u64())
+        .unwrap_or(0);
+    kprintln!(
+        "[redoubt] EXC #PF page fault addr={cr2:#x} err={error_code:?} ip={:#x}",
+        frame.instruction_pointer.as_u64()
+    );
+    loop {}
+}
+
 pub fn init() {
     let idt = IDT.call_once(|| {
         let mut idt = InterruptDescriptorTable::new();
@@ -43,6 +57,7 @@ pub fn init() {
         idt.invalid_opcode.set_handler_fn(invalid_opcode_handler);
         idt.general_protection_fault
             .set_handler_fn(general_protection_handler);
+        idt.page_fault.set_handler_fn(page_fault_handler);
         idt
     });
     idt.load();
