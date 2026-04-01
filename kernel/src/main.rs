@@ -60,8 +60,6 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
     gdt::init();
     kprintln!("gdt loaded");
     interrupts::init();
-    x86_64::instructions::interrupts::int3();
-    kprintln!("survived int3!");
 
     kprintln!("[redoubt] init: cr0/efer");
     enable_write_protect_and_nxe();
