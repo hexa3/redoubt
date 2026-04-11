@@ -35,6 +35,52 @@ impl Sha256 {
         }
     }
 
+    pub fn update(&mut self, mut data: &[u8]) {
+        self.total_len = self.total_len.wrapping_add(data.len() as u64);
+        self.absorb(&mut data);
+    }
+
+    /// feed bytes without counting them in the message length (for padding)
+    fn absorb(&mut self, data: &mut &[u8]) {
+        if self.buf_len > 0 {
+            let take = core::cmp::min(BLOCK - self.buf_len, data.len());
+            self.buf[self.buf_len..self.buf_len + take].copy_from_slice(&data[..take]);
+            self.buf_len += take;
+            *data = &data[take..];
+            if self.buf_len == BLOCK {
+                let block = self.buf;
+                self.compress(&block);
+                self.buf_len = 0;
+            }
+        }
+        while data.len() >= BLOCK {
+            let mut block = [0u8; BLOCK];
+            block.copy_from_slice(&data[..BLOCK]);
+            self.compress(&block);
+            *data = &data[BLOCK..];
+        }
+        if !data.is_empty() {
+            self.buf[..data.len()].copy_from_slice(data);
+            self.buf_len = data.len();
+        }
+    }
+
+    pub fn finalize(mut self) -> [u8; DIGEST_LEN] {
+        let len = self.total_len;
+        // padding: 0x80 then zeros then the length
+        self.update(&[0x80]);
+        while self.buf_len != BLOCK - 8 {
+            self.update(&[0]);
+        }
+        self.update(&len.to_be_bytes());
+
+        let mut out = [0u8; DIGEST_LEN];
+        for (i, w) in self.state.iter().enumerate() {
+            out[i * 4..i * 4 + 4].copy_from_slice(&w.to_be_bytes());
+        }
+        out
+    }
+
     fn compress(&mut self, block: &[u8; BLOCK]) {
         let mut w = [0u32; 64];
         for i in 0..16 {
@@ -79,4 +125,16 @@ impl Sha256 {
             *state = state.wrapping_add(round);
         }
     }
+}
+
+impl Default for Sha256 {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+pub fn sha256(data: &[u8]) -> [u8; DIGEST_LEN] {
+    let mut h = Sha256::new();
+    h.update(data);
+    h.finalize()
 }
