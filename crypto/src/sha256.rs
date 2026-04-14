@@ -66,7 +66,7 @@ impl Sha256 {
     }
 
     pub fn finalize(mut self) -> [u8; DIGEST_LEN] {
-        let len = self.total_len;
+        let len = self.total_len * 8;
         // padding: 0x80 then zeros then the length
         self.update(&[0x80]);
         while self.buf_len != BLOCK - 8 {
