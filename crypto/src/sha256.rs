@@ -65,14 +65,22 @@ impl Sha256 {
         }
     }
 
+    fn absorb_raw(&mut self, mut data: &[u8]) {
+        self.absorb(&mut data);
+    }
+
     pub fn finalize(mut self) -> [u8; DIGEST_LEN] {
-        let len = self.total_len * 8;
-        // padding: 0x80 then zeros then the length
-        self.update(&[0x80]);
+        let bit_len = self.total_len.wrapping_mul(8);
+        // padding: 0x80, then zeros until the buffer has exactly
+        // BLOCK-8 message bytes, then the 8 byte big endian length in bits,
+        // which always fills the last block exactly.
+        self.absorb_raw(&[0x80]);
         while self.buf_len != BLOCK - 8 {
-            self.update(&[0]);
+            self.absorb_raw(&[0]);
         }
-        self.update(&len.to_be_bytes());
+        let len_bytes = bit_len.to_be_bytes();
+        self.absorb_raw(&len_bytes);
+        debug_assert!(self.buf_len == 0);
 
         let mut out = [0u8; DIGEST_LEN];
         for (i, w) in self.state.iter().enumerate() {
