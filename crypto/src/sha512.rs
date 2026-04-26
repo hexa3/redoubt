@@ -153,10 +153,12 @@ impl Sha512 {
         // BLOCK-16 message bytes, then the 16 byte big endian length in bits,
         // which always fills the last block exactly.
         self.absorb_raw(&[0x80]);
-        while self.buf_len != BLOCK - 8 {
+        while self.buf_len != BLOCK - 16 {
             self.absorb_raw(&[0]);
         }
-        self.absorb_raw(&bit_len.to_be_bytes());
+        let mut len_bytes = [0u8; 16];
+        len_bytes[8..].copy_from_slice(&bit_len.to_be_bytes());
+        self.absorb_raw(&len_bytes);
         debug_assert!(self.buf_len == 0);
 
         let mut out = [0u8; DIGEST_LEN];
