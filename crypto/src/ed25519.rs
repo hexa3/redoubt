@@ -137,4 +137,59 @@ impl Fe {
         Fe::ZERO.sub(self)
     }
 
+    fn mul(self, rhs: Fe) -> Fe {
+        let a = self.weak_reduce().0;
+        let b = rhs.weak_reduce().0;
+        let b1_19 = (b[1] as u128) * 19;
+        let b2_19 = (b[2] as u128) * 19;
+        let b3_19 = (b[3] as u128) * 19;
+        let b4_19 = (b[4] as u128) * 19;
+
+        let a0 = a[0] as u128;
+        let a1 = a[1] as u128;
+        let a2 = a[2] as u128;
+        let a3 = a[3] as u128;
+        let a4 = a[4] as u128;
+        let b0 = b[0] as u128;
+        let b1 = b[1] as u128;
+        let b2 = b[2] as u128;
+        let b3 = b[3] as u128;
+        let b4 = b[4] as u128;
+
+        let r0 = a0 * b0 + a1 * b4_19 + a2 * b3_19 + a3 * b2_19 + a4 * b1_19;
+        let r1 = a0 * b1 + a1 * b0 + a2 * b4_19 + a3 * b3_19 + a4 * b2_19;
+        let r2 = a0 * b2 + a1 * b1 + a2 * b0 + a3 * b4_19 + a4 * b3_19;
+        let r3 = a0 * b3 + a1 * b2 + a2 * b1 + a3 * b0 + a4 * b4_19;
+        let r4 = a0 * b4 + a1 * b3 + a2 * b2 + a3 * b1 + a4 * b0;
+
+        let mut t = [r0, r1, r2, r3, r4];
+        // fold the u128s down into 51 bit limbs
+        let c = (t[0] >> 51) as u64;
+        t[0] &= MASK51 as u128;
+        t[1] += c as u128;
+        for i in 1..5 {
+            let ci = (t[i] >> 51) as u64;
+            t[i] &= MASK51 as u128;
+            if i < 4 {
+                t[i + 1] += ci as u128;
+            } else {
+                t[0] += (ci as u128) * 19;
+                let c0 = (t[0] >> 51) as u64;
+                t[0] &= MASK51 as u128;
+                t[1] += c0 as u128;
+            }
+        }
+        Fe([
+            t[0] as u64,
+            t[1] as u64,
+            t[2] as u64,
+            t[3] as u64,
+            t[4] as u64,
+        ])
+    }
+
+    fn square(self) -> Fe {
+        self.mul(self)
+    }
+
 }
