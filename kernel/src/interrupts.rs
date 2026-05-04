@@ -27,6 +27,30 @@ extern "x86-interrupt" fn breakpoint_handler(frame: InterruptStackFrame) {
     );
 }
 
+extern "x86-interrupt" fn overflow_handler(frame: InterruptStackFrame) {
+    kprintln!(
+        "[redoubt] EXC #OF overflow at {:#x}",
+        frame.instruction_pointer.as_u64()
+    );
+    loop {}
+}
+
+extern "x86-interrupt" fn bound_range_handler(frame: InterruptStackFrame) {
+    kprintln!(
+        "[redoubt] EXC #BR bound range at {:#x}",
+        frame.instruction_pointer.as_u64()
+    );
+    loop {}
+}
+
+extern "x86-interrupt" fn device_not_available_handler(frame: InterruptStackFrame) {
+    kprintln!(
+        "[redoubt] EXC #NM device not available at {:#x}",
+        frame.instruction_pointer.as_u64()
+    );
+    loop {}
+}
+
 extern "x86-interrupt" fn double_fault_handler(frame: InterruptStackFrame, _error_code: u64) -> ! {
     kprintln!(
         "[redoubt] FATAL double fault at {:#x}",
@@ -71,6 +95,10 @@ pub fn init() {
                 .set_handler_fn(double_fault_handler)
                 .set_stack_index(gdt::DOUBLE_FAULT_IST as u16);
         }
+        idt.overflow.set_handler_fn(overflow_handler);
+        idt.bound_range_exceeded.set_handler_fn(bound_range_handler);
+        idt.device_not_available
+            .set_handler_fn(device_not_available_handler);
         idt
     });
     idt.load();
