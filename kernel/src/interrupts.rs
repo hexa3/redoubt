@@ -59,6 +59,30 @@ extern "x86-interrupt" fn double_fault_handler(frame: InterruptStackFrame, _erro
     loop {}
 }
 
+extern "x86-interrupt" fn invalid_tss_handler(frame: InterruptStackFrame, code: u64) {
+    kprintln!(
+        "[redoubt] EXC #TS invalid TSS ({code:#x}) at {:#x}",
+        frame.instruction_pointer.as_u64()
+    );
+    loop {}
+}
+
+extern "x86-interrupt" fn segment_not_present_handler(frame: InterruptStackFrame, code: u64) {
+    kprintln!(
+        "[redoubt] EXC #NP segment not present ({code:#x}) at {:#x}",
+        frame.instruction_pointer.as_u64()
+    );
+    loop {}
+}
+
+extern "x86-interrupt" fn stack_segment_handler(frame: InterruptStackFrame, code: u64) {
+    kprintln!(
+        "[redoubt] EXC #SS stack segment ({code:#x}) at {:#x}",
+        frame.instruction_pointer.as_u64()
+    );
+    loop {}
+}
+
 extern "x86-interrupt" fn general_protection_handler(frame: InterruptStackFrame, _code: u64) {
     kprintln!(
         "[redoubt] EXC #GP general protection fault at {:#x}",
@@ -99,6 +123,11 @@ pub fn init() {
         idt.bound_range_exceeded.set_handler_fn(bound_range_handler);
         idt.device_not_available
             .set_handler_fn(device_not_available_handler);
+        idt.invalid_tss.set_handler_fn(invalid_tss_handler);
+        idt.segment_not_present
+            .set_handler_fn(segment_not_present_handler);
+        idt.stack_segment_fault
+            .set_handler_fn(stack_segment_handler);
         idt
     });
     idt.load();
