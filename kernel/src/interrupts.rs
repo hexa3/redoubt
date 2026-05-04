@@ -105,6 +105,42 @@ extern "x86-interrupt" fn page_fault_handler(
     loop {}
 }
 
+extern "x86-interrupt" fn x87_handler(frame: InterruptStackFrame) {
+    kprintln!(
+        "[redoubt] EXC #MF x87 fault at {:#x}",
+        frame.instruction_pointer.as_u64()
+    );
+    loop {}
+}
+
+extern "x86-interrupt" fn alignment_handler(frame: InterruptStackFrame, code: u64) {
+    kprintln!(
+        "[redoubt] EXC #AC alignment ({code:#x}) at {:#x}",
+        frame.instruction_pointer.as_u64()
+    );
+    loop {}
+}
+
+extern "x86-interrupt" fn machine_check_handler(frame: InterruptStackFrame) -> ! {
+    panic!("machine check at {:#x}", frame.instruction_pointer.as_u64());
+}
+
+extern "x86-interrupt" fn simd_fp_handler(frame: InterruptStackFrame) {
+    kprintln!(
+        "[redoubt] EXC #XM SIMD FP at {:#x}",
+        frame.instruction_pointer.as_u64()
+    );
+    loop {}
+}
+
+extern "x86-interrupt" fn security_handler(frame: InterruptStackFrame, code: u64) {
+    kprintln!(
+        "[redoubt] EXC #CP security ({code:#x}) at {:#x}",
+        frame.instruction_pointer.as_u64()
+    );
+    loop {}
+}
+
 pub fn init() {
     let idt = IDT.call_once(|| {
         let mut idt = InterruptDescriptorTable::new();
@@ -128,6 +164,11 @@ pub fn init() {
             .set_handler_fn(segment_not_present_handler);
         idt.stack_segment_fault
             .set_handler_fn(stack_segment_handler);
+        idt.x87_floating_point.set_handler_fn(x87_handler);
+        idt.alignment_check.set_handler_fn(alignment_handler);
+        idt.machine_check.set_handler_fn(machine_check_handler);
+        idt.simd_floating_point.set_handler_fn(simd_fp_handler);
+        idt.security_exception.set_handler_fn(security_handler);
         idt
     });
     idt.load();
