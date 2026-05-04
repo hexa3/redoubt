@@ -23,9 +23,11 @@ pub fn selectors() -> &'static Selectors {
 }
 
 pub fn init() {
-    // stack for the double fault handler
+    // double fault IST stack, has to be a virtual address. the physmap alias
+    // is what makes it reachable. using the physical address here made
+    // every double fault triple fault.
     let df_stack = crate::frame::alloc_frames(8).expect("frames for IST stack");
-    let df_top = x86_64::VirtAddr::new(df_stack.as_u64() + 8 * 4096);
+    let df_top = crate::paging::phys_to_virt(df_stack) + 8 * 4096u64;
 
     let tss = unsafe { &mut *(&raw mut TSS) };
     tss.interrupt_stack_table[DOUBLE_FAULT_IST] = df_top;
