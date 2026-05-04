@@ -60,13 +60,6 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
     gdt::init();
     kprintln!("gdt loaded");
     interrupts::init();
-    // test: blow the stack, should double fault
-    #[allow(unconditional_recursion)]
-    fn stack_overflow() {
-        stack_overflow();
-        unsafe { core::ptr::read_volatile(&0u8) };
-    }
-    stack_overflow();
 
     kprintln!("[redoubt] init: cr0/efer");
     enable_write_protect_and_nxe();
