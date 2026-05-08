@@ -158,9 +158,6 @@ extern "x86-interrupt" fn security_handler(frame: InterruptStackFrame, code: u64
 
 extern "x86-interrupt" fn timer_handler(_frame: InterruptStackFrame) {
     bump_tick();
-    if ticks() % 100 == 0 {
-        kprintln!("tick {}", ticks());
-    }
     unsafe { PICS.lock().notify_end_of_interrupt(32) };
 }
 
