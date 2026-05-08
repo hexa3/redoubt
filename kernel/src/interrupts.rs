@@ -1,9 +1,21 @@
+use core::sync::atomic::{AtomicU64, Ordering};
+
 use pic8259::ChainedPics;
 use x86_64::structures::idt::{InterruptDescriptorTable, InterruptStackFrame, PageFaultErrorCode};
 
 use crate::{gdt, kprintln};
 
 pub static PICS: spin::Mutex<ChainedPics> = spin::Mutex::new(unsafe { ChainedPics::new(32, 40) });
+
+pub static TICKS: AtomicU64 = AtomicU64::new(0);
+
+pub fn ticks() -> u64 {
+    TICKS.load(Ordering::Relaxed)
+}
+
+pub fn bump_tick() {
+    TICKS.fetch_add(1, Ordering::Relaxed);
+}
 
 static IDT: spin::Once<InterruptDescriptorTable> = spin::Once::new();
 
@@ -145,7 +157,10 @@ extern "x86-interrupt" fn security_handler(frame: InterruptStackFrame, code: u64
 }
 
 extern "x86-interrupt" fn timer_handler(_frame: InterruptStackFrame) {
-    crate::kprint!(".");
+    bump_tick();
+    if ticks() % 100 == 0 {
+        kprintln!("tick {}", ticks());
+    }
     unsafe { PICS.lock().notify_end_of_interrupt(32) };
 }
 
