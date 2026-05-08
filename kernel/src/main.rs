@@ -84,7 +84,10 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
     // register the kernel's own address space first
     paging::register_address_space(x86_64::registers::control::Cr3::read().0.start_address());
 
-    loop {}
+    x86_64::instructions::interrupts::enable();
+    loop {
+        x86_64::instructions::hlt();
+    }
 }
 
 fn enable_write_protect_and_nxe() {
