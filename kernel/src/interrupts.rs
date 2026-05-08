@@ -9,7 +9,7 @@ extern "x86-interrupt" fn divide_error_handler(frame: InterruptStackFrame) {
         "[redoubt] EXC #DE divide error at {:#x}",
         frame.instruction_pointer.as_u64()
     );
-    loop {}
+    halt_on_fault();
 }
 
 extern "x86-interrupt" fn invalid_opcode_handler(frame: InterruptStackFrame) {
@@ -17,7 +17,7 @@ extern "x86-interrupt" fn invalid_opcode_handler(frame: InterruptStackFrame) {
         "[redoubt] EXC #UD invalid opcode at {:#x}",
         frame.instruction_pointer.as_u64()
     );
-    loop {}
+    halt_on_fault();
 }
 
 extern "x86-interrupt" fn breakpoint_handler(frame: InterruptStackFrame) {
@@ -32,7 +32,7 @@ extern "x86-interrupt" fn overflow_handler(frame: InterruptStackFrame) {
         "[redoubt] EXC #OF overflow at {:#x}",
         frame.instruction_pointer.as_u64()
     );
-    loop {}
+    halt_on_fault();
 }
 
 extern "x86-interrupt" fn bound_range_handler(frame: InterruptStackFrame) {
@@ -40,7 +40,7 @@ extern "x86-interrupt" fn bound_range_handler(frame: InterruptStackFrame) {
         "[redoubt] EXC #BR bound range at {:#x}",
         frame.instruction_pointer.as_u64()
     );
-    loop {}
+    halt_on_fault();
 }
 
 extern "x86-interrupt" fn device_not_available_handler(frame: InterruptStackFrame) {
@@ -48,7 +48,7 @@ extern "x86-interrupt" fn device_not_available_handler(frame: InterruptStackFram
         "[redoubt] EXC #NM device not available at {:#x}",
         frame.instruction_pointer.as_u64()
     );
-    loop {}
+    halt_on_fault();
 }
 
 extern "x86-interrupt" fn double_fault_handler(frame: InterruptStackFrame, _error_code: u64) -> ! {
@@ -56,7 +56,7 @@ extern "x86-interrupt" fn double_fault_handler(frame: InterruptStackFrame, _erro
         "[redoubt] FATAL double fault at {:#x}",
         frame.instruction_pointer.as_u64()
     );
-    loop {}
+    halt_on_fault()
 }
 
 extern "x86-interrupt" fn invalid_tss_handler(frame: InterruptStackFrame, code: u64) {
@@ -64,7 +64,7 @@ extern "x86-interrupt" fn invalid_tss_handler(frame: InterruptStackFrame, code: 
         "[redoubt] EXC #TS invalid TSS ({code:#x}) at {:#x}",
         frame.instruction_pointer.as_u64()
     );
-    loop {}
+    halt_on_fault();
 }
 
 extern "x86-interrupt" fn segment_not_present_handler(frame: InterruptStackFrame, code: u64) {
@@ -72,7 +72,7 @@ extern "x86-interrupt" fn segment_not_present_handler(frame: InterruptStackFrame
         "[redoubt] EXC #NP segment not present ({code:#x}) at {:#x}",
         frame.instruction_pointer.as_u64()
     );
-    loop {}
+    halt_on_fault();
 }
 
 extern "x86-interrupt" fn stack_segment_handler(frame: InterruptStackFrame, code: u64) {
@@ -80,7 +80,7 @@ extern "x86-interrupt" fn stack_segment_handler(frame: InterruptStackFrame, code
         "[redoubt] EXC #SS stack segment ({code:#x}) at {:#x}",
         frame.instruction_pointer.as_u64()
     );
-    loop {}
+    halt_on_fault();
 }
 
 extern "x86-interrupt" fn general_protection_handler(frame: InterruptStackFrame, _code: u64) {
@@ -88,7 +88,7 @@ extern "x86-interrupt" fn general_protection_handler(frame: InterruptStackFrame,
         "[redoubt] EXC #GP general protection fault at {:#x}",
         frame.instruction_pointer.as_u64()
     );
-    loop {}
+    halt_on_fault();
 }
 
 extern "x86-interrupt" fn page_fault_handler(
@@ -102,7 +102,7 @@ extern "x86-interrupt" fn page_fault_handler(
         "[redoubt] EXC #PF page fault addr={cr2:#x} err={error_code:?} ip={:#x}",
         frame.instruction_pointer.as_u64()
     );
-    loop {}
+    halt_on_fault();
 }
 
 extern "x86-interrupt" fn x87_handler(frame: InterruptStackFrame) {
@@ -110,7 +110,7 @@ extern "x86-interrupt" fn x87_handler(frame: InterruptStackFrame) {
         "[redoubt] EXC #MF x87 fault at {:#x}",
         frame.instruction_pointer.as_u64()
     );
-    loop {}
+    halt_on_fault();
 }
 
 extern "x86-interrupt" fn alignment_handler(frame: InterruptStackFrame, code: u64) {
@@ -118,7 +118,7 @@ extern "x86-interrupt" fn alignment_handler(frame: InterruptStackFrame, code: u6
         "[redoubt] EXC #AC alignment ({code:#x}) at {:#x}",
         frame.instruction_pointer.as_u64()
     );
-    loop {}
+    halt_on_fault();
 }
 
 extern "x86-interrupt" fn machine_check_handler(frame: InterruptStackFrame) -> ! {
@@ -130,7 +130,7 @@ extern "x86-interrupt" fn simd_fp_handler(frame: InterruptStackFrame) {
         "[redoubt] EXC #XM SIMD FP at {:#x}",
         frame.instruction_pointer.as_u64()
     );
-    loop {}
+    halt_on_fault();
 }
 
 extern "x86-interrupt" fn security_handler(frame: InterruptStackFrame, code: u64) {
@@ -138,7 +138,13 @@ extern "x86-interrupt" fn security_handler(frame: InterruptStackFrame, code: u64
         "[redoubt] EXC #CP security ({code:#x}) at {:#x}",
         frame.instruction_pointer.as_u64()
     );
-    loop {}
+    halt_on_fault();
+}
+
+fn halt_on_fault() -> ! {
+    loop {
+        x86_64::instructions::hlt();
+    }
 }
 
 pub fn init() {
