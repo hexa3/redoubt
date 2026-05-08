@@ -1,6 +1,9 @@
+use pic8259::ChainedPics;
 use x86_64::structures::idt::{InterruptDescriptorTable, InterruptStackFrame, PageFaultErrorCode};
 
 use crate::{gdt, kprintln};
+
+pub static PICS: spin::Mutex<ChainedPics> = spin::Mutex::new(unsafe { ChainedPics::new(32, 40) });
 
 static IDT: spin::Once<InterruptDescriptorTable> = spin::Once::new();
 
@@ -178,4 +181,5 @@ pub fn init() {
         idt
     });
     idt.load();
+    unsafe { PICS.lock().initialize() };
 }
