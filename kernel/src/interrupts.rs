@@ -144,6 +144,10 @@ extern "x86-interrupt" fn security_handler(frame: InterruptStackFrame, code: u64
     halt_on_fault();
 }
 
+extern "x86-interrupt" fn timer_handler(_frame: InterruptStackFrame) {
+    crate::kprint!(".");
+}
+
 fn halt_on_fault() -> ! {
     loop {
         x86_64::instructions::hlt();
@@ -178,6 +182,7 @@ pub fn init() {
         idt.machine_check.set_handler_fn(machine_check_handler);
         idt.simd_floating_point.set_handler_fn(simd_fp_handler);
         idt.security_exception.set_handler_fn(security_handler);
+        idt[32].set_handler_fn(timer_handler);
         idt
     });
     idt.load();
