@@ -170,6 +170,14 @@ fn halt_on_fault() -> ! {
     }
 }
 
+fn pit_init() {
+    use crate::serial::port_out;
+    let divisor: u16 = 1193; // 100 hz
+    port_out(0x43, 0x36); // ch0, lo/hi, mode 3
+    port_out(0x40, (divisor & 0xff) as u8);
+    port_out(0x40, (divisor >> 8) as u8);
+}
+
 pub fn init() {
     let idt = IDT.call_once(|| {
         let mut idt = InterruptDescriptorTable::new();
@@ -203,4 +211,5 @@ pub fn init() {
     });
     idt.load();
     unsafe { PICS.lock().initialize() };
+    pit_init();
 }
