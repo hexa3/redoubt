@@ -161,6 +161,11 @@ extern "x86-interrupt" fn timer_handler(_frame: InterruptStackFrame) {
     unsafe { PICS.lock().notify_end_of_interrupt(32) };
 }
 
+extern "x86-interrupt" fn keyboard_handler(_frame: InterruptStackFrame) {
+    let sc = crate::serial::port_in(0x60);
+    kprintln!("key {:#x}", sc);
+}
+
 fn halt_on_fault() -> ! {
     loop {
         x86_64::instructions::hlt();
@@ -204,6 +209,7 @@ pub fn init() {
         idt.simd_floating_point.set_handler_fn(simd_fp_handler);
         idt.security_exception.set_handler_fn(security_handler);
         idt[32].set_handler_fn(timer_handler);
+        idt[33].set_handler_fn(keyboard_handler);
         idt
     });
     idt.load();
