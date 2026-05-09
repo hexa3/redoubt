@@ -10,6 +10,7 @@ mod font;
 mod frame;
 mod gdt;
 mod heap;
+mod input;
 mod interrupts;
 mod paging;
 mod serial;
