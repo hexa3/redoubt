@@ -164,6 +164,7 @@ extern "x86-interrupt" fn timer_handler(_frame: InterruptStackFrame) {
 extern "x86-interrupt" fn keyboard_handler(_frame: InterruptStackFrame) {
     let sc = crate::serial::port_in(0x60);
     kprintln!("key {:#x}", sc);
+    unsafe { PICS.lock().notify_end_of_interrupt(33) };
 }
 
 fn halt_on_fault() -> ! {
