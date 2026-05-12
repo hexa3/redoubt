@@ -192,4 +192,80 @@ impl Fe {
         self.mul(self)
     }
 
+    fn pow_bytes_exp(self, exp_le: &[u8; 32]) -> Fe {
+        let mut result = Fe::ONE;
+        for byte_idx in (0..32).rev() {
+            let byte = exp_le[byte_idx];
+            for bit in (0..8).rev() {
+                result = result.square();
+                if (byte >> bit) & 1 == 1 {
+                    result = result.mul(self);
+                }
+            }
+        }
+        result
+    }
+
+    fn invert(self) -> Fe {
+        self.pow_bytes_exp(&exp_p_minus(2))
+    }
+
+    fn is_negative(self) -> bool {
+        self.to_bytes()[0] & 1 == 1
+    }
+
+    fn is_zero(self) -> bool {
+        let b = self.to_bytes();
+        let mut acc = 0u8;
+        for &x in &b {
+            acc |= x;
+        }
+        acc == 0
+    }
+
+    fn eq(self, other: Fe) -> bool {
+        self.sub(other).is_zero()
+    }
+
+    fn conditional_negate(self, choice: bool) -> Fe {
+        if choice {
+            self.neg()
+        } else {
+            self
+        }
+    }
+}
+
+/// p - k as little endian bytes (k is small)
+fn exp_p_minus(k: u64) -> [u8; 32] {
+    let mut e = [0xffu8; 32];
+    e[0] = 0xed;
+    e[31] = 0x7f;
+    // subtract k from the little endian number
+    let mut borrow = k;
+    for byte in &mut e {
+        let cur = *byte as u32;
+        let sub = (borrow & 0xff) as u32;
+        if cur >= sub {
+            *byte = (cur - sub) as u8;
+            borrow >>= 8;
+        } else {
+            *byte = (cur + 256 - sub) as u8;
+            borrow = (borrow >> 8) + 1;
+        }
+        if borrow == 0 {
+            break;
+        }
+    }
+    e
+}
+
+fn exp_shr(mut e: [u8; 32], bits: u32) -> [u8; 32] {
+    let mut carry = 0u8;
+    for i in (0..32).rev() {
+        let next = e[i] & ((1u16 << bits) - 1) as u8;
+        e[i] = (e[i] >> bits) | (carry << (8 - bits));
+        carry = next;
+    }
+    e
 }
