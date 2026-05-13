@@ -1,5 +1,8 @@
-//! ed25519 (rfc 8032), starting with the field math:
-//! numbers mod p = 2^255 - 19 in five 51-bit limbs.
+//! ed25519 (rfc 8032).
+//!
+//! - field math mod p = 2^255 - 19 in five 51-bit limbs.
+//! - d and sqrt(-1) get computed at runtime from p instead of
+//!   copied by hand.
 
 #[derive(Clone, Copy)]
 struct Fe([u64; 5]);
@@ -268,4 +271,20 @@ fn exp_shr(mut e: [u8; 32], bits: u32) -> [u8; 32] {
         carry = next;
     }
     e
+}
+
+/// the curve constant d = -121665/121666 mod p
+fn d_constant() -> Fe {
+    static D: spin::Once<Fe> = spin::Once::new();
+    *D.call_once(|| {
+        Fe::from_u64(121666)
+            .invert()
+            .mul(Fe::from_u64(121665).neg())
+    })
+}
+
+/// sqrt(-1) mod p = 2^((p-1)/4)
+fn sqrt_m1() -> Fe {
+    static SQRT_M1: spin::Once<Fe> = spin::Once::new();
+    *SQRT_M1.call_once(|| Fe::from_u64(2).pow_bytes_exp(&exp_shr(exp_p_minus(1), 2)))
 }
