@@ -63,6 +63,10 @@ fn decode(sc: u8) -> Option<u8> {
 }
 
 pub fn on_scancode(sc: u8) {
+    let is_break = sc & 0x80 != 0;
+    if is_break {
+        return; // key releases don't matter to us
+    }
     if let Some(c) = decode(sc) {
         crate::kprint!("{}", c as char);
     }
