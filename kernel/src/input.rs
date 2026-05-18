@@ -5,6 +5,7 @@ const QUEUE_CAP: usize = 256;
 
 static QUEUE: spin::Mutex<VecDeque<u8>> = spin::Mutex::new(VecDeque::new());
 static SHIFT: AtomicBool = AtomicBool::new(false);
+static CTRL: AtomicBool = AtomicBool::new(false);
 
 /// scancode set 1 MAKE code to an ascii byte, with shift
 /// None for shift/ctrl and anything i don't handle
@@ -69,6 +70,9 @@ fn decode(sc: u8) -> Option<u8> {
         0x39 => b' ',
         _ => return None,
     };
+    if CTRL.load(Ordering::Relaxed) && c.is_ascii_alphabetic() {
+        return Some(c & 0x1f); // ascii control chars: ctrl-c, ctrl-u, ...
+    }
     Some(if sh { unshift(c) } else { c })
 }
 
@@ -107,6 +111,14 @@ pub fn on_scancode(sc: u8) {
     }
     if sc == 0xaa || sc == 0xb6 {
         SHIFT.store(false, Ordering::Relaxed);
+        return;
+    }
+    if sc == 0x1d {
+        CTRL.store(true, Ordering::Relaxed);
+        return;
+    }
+    if sc == 0x9d {
+        CTRL.store(false, Ordering::Relaxed);
         return;
     }
 
