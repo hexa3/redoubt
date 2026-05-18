@@ -79,11 +79,13 @@ pub fn on_scancode(sc: u8) {
 }
 
 fn enqueue(byte: u8) {
-    let mut q = QUEUE.lock();
-    if q.len() > QUEUE_CAP {
-        return;
+    {
+        let mut q = QUEUE.lock();
+        if q.len() >= QUEUE_CAP {
+            q.pop_front(); // drop the oldest instead of growing forever
+        }
+        q.push_back(byte);
     }
-    q.push_back(byte);
 }
 
 /// Bytes waiting
