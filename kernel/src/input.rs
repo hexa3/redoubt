@@ -6,6 +6,11 @@ const QUEUE_CAP: usize = 256;
 static QUEUE: spin::Mutex<VecDeque<u8>> = spin::Mutex::new(VecDeque::new());
 static SHIFT: AtomicBool = AtomicBool::new(false);
 static CTRL: AtomicBool = AtomicBool::new(false);
+static EXTENDED: AtomicBool = AtomicBool::new(false);
+
+// my own key values, control bytes outside the printable range.
+const KEY_UP: u8 = 0x80;
+const KEY_DOWN: u8 = 0x81;
 
 /// scancode set 1 MAKE code to an ascii byte, with shift
 /// None for shift/ctrl and anything i don't handle
@@ -105,6 +110,23 @@ fn unshift(c: u8) -> u8 {
 }
 
 pub fn on_scancode(sc: u8) {
+    // extended set 1 keys start with E0. keep up and down, throw away
+    // every other extended key.
+    if sc == 0xe0 {
+        EXTENDED.store(true, Ordering::Relaxed);
+        return;
+    }
+    if EXTENDED.swap(false, Ordering::Relaxed) {
+        if sc & 0x80 == 0 {
+            match sc {
+                0x48 => enqueue(KEY_UP),
+                0x50 => enqueue(KEY_DOWN),
+                _ => {}
+            }
+        }
+        return;
+    }
+
     if sc == 0x2a || sc == 0x36 {
         SHIFT.store(true, Ordering::Relaxed);
         return;
