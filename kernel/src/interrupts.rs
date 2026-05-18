@@ -214,6 +214,10 @@ pub fn init() {
         idt
     });
     idt.load();
+    // remap the pics to vectors 32..48 before anything turns on interrupts
     unsafe { PICS.lock().initialize() };
+    // unmask only what i actually handle: pit (0), keyboard (1) and the
+    // cascade line (2). everything else stays quiet.
+    unsafe { PICS.lock().write_masks(0b1111_1000, 0xff) };
     pit_init();
 }
