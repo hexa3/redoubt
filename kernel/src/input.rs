@@ -1,12 +1,16 @@
 use alloc::collections::VecDeque;
+use core::sync::atomic::{AtomicBool, Ordering};
 
 const QUEUE_CAP: usize = 256;
 
 static QUEUE: spin::Mutex<VecDeque<u8>> = spin::Mutex::new(VecDeque::new());
+static SHIFT: AtomicBool = AtomicBool::new(false);
 
 /// scancode set 1 MAKE code to an ascii byte, with shift
 /// None for shift/ctrl and anything i don't handle
 fn decode(sc: u8) -> Option<u8> {
+    // todo: us layout only
+    let sh = SHIFT.load(Ordering::Relaxed);
     let c = match sc {
         // number row
         0x02 => b'1',
@@ -65,10 +69,47 @@ fn decode(sc: u8) -> Option<u8> {
         0x39 => b' ',
         _ => return None,
     };
-    Some(c)
+    Some(if sh { unshift(c) } else { c })
+}
+
+fn unshift(c: u8) -> u8 {
+    match c {
+        b'1' => b'!',
+        b'2' => b'@',
+        b'3' => b'#',
+        b'4' => b'$',
+        b'5' => b'%',
+        b'6' => b'^',
+        b'7' => b'&',
+        b'8' => b'*',
+        b'9' => b'(',
+        b'0' => b')',
+        b'-' => b'_',
+        b'=' => b'+',
+        b'[' => b'{',
+        b']' => b'}',
+        b';' => b':',
+        b'\'' => b'"',
+        b'`' => b'~',
+        b'\\' => b'|',
+        b',' => b'<',
+        b'.' => b'>',
+        b'/' => b'?',
+        c if c.is_ascii_lowercase() => c - b'a' + b'A',
+        other => other,
+    }
 }
 
 pub fn on_scancode(sc: u8) {
+    if sc == 0x2a || sc == 0x36 {
+        SHIFT.store(true, Ordering::Relaxed);
+        return;
+    }
+    if sc == 0xaa || sc == 0xb6 {
+        SHIFT.store(false, Ordering::Relaxed);
+        return;
+    }
+
     let is_break = sc & 0x80 != 0;
     if is_break {
         return; // key releases don't matter to us
