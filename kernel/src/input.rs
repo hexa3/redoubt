@@ -1,3 +1,9 @@
+use alloc::collections::VecDeque;
+
+const QUEUE_CAP: usize = 256;
+
+static QUEUE: spin::Mutex<VecDeque<u8>> = spin::Mutex::new(VecDeque::new());
+
 /// scancode set 1 MAKE code to an ascii byte, with shift
 /// None for shift/ctrl and anything i don't handle
 fn decode(sc: u8) -> Option<u8> {
@@ -67,7 +73,20 @@ pub fn on_scancode(sc: u8) {
     if is_break {
         return; // key releases don't matter to us
     }
-    if let Some(c) = decode(sc) {
-        crate::kprint!("{}", c as char);
+    let Some(byte) = decode(sc) else { return };
+
+    enqueue(byte);
+}
+
+fn enqueue(byte: u8) {
+    let mut q = QUEUE.lock();
+    if q.len() > QUEUE_CAP {
+        return;
     }
+    q.push_back(byte);
+}
+
+/// Bytes waiting
+pub fn pending() -> usize {
+    QUEUE.lock().len()
 }
