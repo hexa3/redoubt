@@ -5,7 +5,14 @@ use x86_64::structures::idt::{InterruptDescriptorTable, InterruptStackFrame, Pag
 
 use crate::{gdt, kprintln};
 
-pub static PICS: spin::Mutex<ChainedPics> = spin::Mutex::new(unsafe { ChainedPics::new(32, 40) });
+pub const PIC_1_OFFSET: u8 = 32;
+pub const PIC_2_OFFSET: u8 = PIC_1_OFFSET + 8;
+
+pub static PICS: spin::Mutex<ChainedPics> =
+    spin::Mutex::new(unsafe { ChainedPics::new(PIC_1_OFFSET, PIC_2_OFFSET) });
+
+pub const TIMER_IRQ: u8 = PIC_1_OFFSET; // vector 32
+pub const KEYBOARD_IRQ: u8 = PIC_1_OFFSET + 1; // vector 33
 
 pub static TICKS: AtomicU64 = AtomicU64::new(0);
 
@@ -157,22 +164,22 @@ extern "x86-interrupt" fn security_handler(frame: InterruptStackFrame, code: u64
 }
 
 extern "x86-interrupt" fn spurious_irq7(_frame: InterruptStackFrame) {
-    unsafe { PICS.lock().notify_end_of_interrupt(39) };
+    unsafe { PICS.lock().notify_end_of_interrupt(PIC_1_OFFSET + 7) };
 }
 
 extern "x86-interrupt" fn spurious_irq15(_frame: InterruptStackFrame) {
-    unsafe { PICS.lock().notify_end_of_interrupt(47) };
+    unsafe { PICS.lock().notify_end_of_interrupt(PIC_2_OFFSET + 7) };
 }
 
 extern "x86-interrupt" fn timer_handler(_frame: InterruptStackFrame) {
     bump_tick();
-    unsafe { PICS.lock().notify_end_of_interrupt(32) };
+    unsafe { PICS.lock().notify_end_of_interrupt(TIMER_IRQ) };
 }
 
 extern "x86-interrupt" fn keyboard_handler(_frame: InterruptStackFrame) {
     let sc = crate::serial::port_in(0x60);
     crate::input::on_scancode(sc);
-    unsafe { PICS.lock().notify_end_of_interrupt(33) };
+    unsafe { PICS.lock().notify_end_of_interrupt(KEYBOARD_IRQ) };
 }
 
 fn halt_on_fault() -> ! {
@@ -217,10 +224,10 @@ pub fn init() {
         idt.machine_check.set_handler_fn(machine_check_handler);
         idt.simd_floating_point.set_handler_fn(simd_fp_handler);
         idt.security_exception.set_handler_fn(security_handler);
-        idt[32].set_handler_fn(timer_handler);
-        idt[33].set_handler_fn(keyboard_handler);
-        idt[39].set_handler_fn(spurious_irq7);
-        idt[47].set_handler_fn(spurious_irq15);
+        idt[TIMER_IRQ].set_handler_fn(timer_handler);
+        idt[KEYBOARD_IRQ].set_handler_fn(keyboard_handler);
+        idt[PIC_1_OFFSET + 7].set_handler_fn(spurious_irq7);
+        idt[PIC_2_OFFSET + 7].set_handler_fn(spurious_irq15);
         idt
     });
     idt.load();
