@@ -181,9 +181,9 @@ fn halt_on_fault() -> ! {
     }
 }
 
-fn pit_init() {
+fn pit_init(hz: u32) {
     use crate::serial::port_out;
-    let divisor: u16 = 1193; // 100 hz
+    let divisor: u16 = (1_193_182 / hz as u32) as u16;
     port_out(0x43, 0x36); // ch0, lo/hi, mode 3
     port_out(0x40, (divisor & 0xff) as u8);
     port_out(0x40, (divisor >> 8) as u8);
@@ -229,5 +229,5 @@ pub fn init() {
     // unmask only what i actually handle: pit (0), keyboard (1) and the
     // cascade line (2). everything else stays quiet.
     unsafe { PICS.lock().write_masks(0b1111_1000, 0xff) };
-    pit_init();
+    pit_init(100);
 }
