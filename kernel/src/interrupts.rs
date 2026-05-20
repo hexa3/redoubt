@@ -156,6 +156,14 @@ extern "x86-interrupt" fn security_handler(frame: InterruptStackFrame, code: u64
     halt_on_fault();
 }
 
+extern "x86-interrupt" fn spurious_irq7(_frame: InterruptStackFrame) {
+    unsafe { PICS.lock().notify_end_of_interrupt(39) };
+}
+
+extern "x86-interrupt" fn spurious_irq15(_frame: InterruptStackFrame) {
+    unsafe { PICS.lock().notify_end_of_interrupt(47) };
+}
+
 extern "x86-interrupt" fn timer_handler(_frame: InterruptStackFrame) {
     bump_tick();
     unsafe { PICS.lock().notify_end_of_interrupt(32) };
@@ -211,6 +219,8 @@ pub fn init() {
         idt.security_exception.set_handler_fn(security_handler);
         idt[32].set_handler_fn(timer_handler);
         idt[33].set_handler_fn(keyboard_handler);
+        idt[39].set_handler_fn(spurious_irq7);
+        idt[47].set_handler_fn(spurious_irq15);
         idt
     });
     idt.load();
