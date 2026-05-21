@@ -87,8 +87,14 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
     paging::register_address_space(x86_64::registers::control::Cr3::read().0.start_address());
 
     x86_64::instructions::interrupts::enable();
+    let mut last = 0;
     loop {
         x86_64::instructions::hlt();
+        let n = input::pending();
+        if n != last {
+            kprintln!("{} keys waiting", n);
+            last = n;
+        }
     }
 }
 
