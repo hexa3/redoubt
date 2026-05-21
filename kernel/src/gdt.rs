@@ -11,6 +11,8 @@ pub const DOUBLE_FAULT_IST: usize = 0;
 pub struct Selectors {
     pub kernel_code: SegmentSelector,
     pub kernel_data: SegmentSelector,
+    pub user_code: SegmentSelector,
+    pub user_data: SegmentSelector,
     pub tss: SegmentSelector,
 }
 
@@ -42,11 +44,29 @@ pub fn init() {
             f.remove(DescriptorFlags::LONG_MODE);
             Descriptor::UserSegment(f.bits())
         });
+        let ucode = table.append({
+            let mut f = DescriptorFlags::USER_SEGMENT
+                | DescriptorFlags::PRESENT
+                | DescriptorFlags::EXECUTABLE
+                | DescriptorFlags::LONG_MODE;
+            f.insert(DescriptorFlags::DPL_RING_3);
+            Descriptor::UserSegment(f.bits())
+        });
+        let udata = table.append({
+            let mut f = DescriptorFlags::USER_SEGMENT
+                | DescriptorFlags::PRESENT
+                | DescriptorFlags::WRITABLE;
+            f.remove(DescriptorFlags::LONG_MODE);
+            f.insert(DescriptorFlags::DPL_RING_3);
+            Descriptor::UserSegment(f.bits())
+        });
         let tss_sel = table.append(Descriptor::tss_segment(tss));
 
         let selectors = Selectors {
             kernel_code: kcode,
             kernel_data: kdata,
+            user_code: ucode,
+            user_data: udata,
             tss: tss_sel,
         };
         SELECTORS.call_once(|| selectors);
