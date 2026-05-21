@@ -17,6 +17,12 @@ pub struct Selectors {
 }
 
 static mut TSS: TaskStateSegment = TaskStateSegment::new();
+static TSS_ADDR_CELL: spin::Once<u64> = spin::Once::new();
+
+pub fn tss_addr() -> u64 {
+    *TSS_ADDR_CELL.get().expect("tss")
+}
+
 static GDT: spin::Once<GlobalDescriptorTable> = spin::Once::new();
 static SELECTORS: spin::Once<Selectors> = spin::Once::new();
 
@@ -60,6 +66,7 @@ pub fn init() {
             f.insert(DescriptorFlags::DPL_RING_3);
             Descriptor::UserSegment(f.bits())
         });
+        TSS_ADDR_CELL.call_once(|| &raw const TSS as u64);
         let tss_sel = table.append(Descriptor::tss_segment(tss));
 
         let selectors = Selectors {
