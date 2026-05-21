@@ -58,8 +58,9 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
     frame::init(&boot_info.memory_regions);
     kprintln!("[redoubt] frame allocator ready");
 
+    kprintln!("[redoubt] init: gdt");
     gdt::init();
-    kprintln!("gdt loaded");
+    kprintln!("[redoubt] init: idt+pit");
     interrupts::init();
 
     kprintln!("[redoubt] init: cr0/efer");
