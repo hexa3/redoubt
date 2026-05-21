@@ -50,19 +50,19 @@ pub fn init() {
             f.remove(DescriptorFlags::LONG_MODE);
             Descriptor::UserSegment(f.bits())
         });
-        let ucode = table.append({
-            let mut f = DescriptorFlags::USER_SEGMENT
-                | DescriptorFlags::PRESENT
-                | DescriptorFlags::EXECUTABLE
-                | DescriptorFlags::LONG_MODE;
-            f.insert(DescriptorFlags::DPL_RING_3);
-            Descriptor::UserSegment(f.bits())
-        });
         let udata = table.append({
             let mut f = DescriptorFlags::USER_SEGMENT
                 | DescriptorFlags::PRESENT
                 | DescriptorFlags::WRITABLE;
             f.remove(DescriptorFlags::LONG_MODE);
+            f.insert(DescriptorFlags::DPL_RING_3);
+            Descriptor::UserSegment(f.bits())
+        });
+        let ucode = table.append({
+            let mut f = DescriptorFlags::USER_SEGMENT
+                | DescriptorFlags::PRESENT
+                | DescriptorFlags::EXECUTABLE
+                | DescriptorFlags::LONG_MODE;
             f.insert(DescriptorFlags::DPL_RING_3);
             Descriptor::UserSegment(f.bits())
         });
