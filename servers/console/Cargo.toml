@@ -1,0 +1,12 @@
+[package]
+name = "redoubt-console"
+version = "0.1.0"
+edition = "2021"
+
+[[bin]]
+name = "redoubt-console"
+path = "src/main.rs"
+test = false
+
+[dependencies]
+redoubt-userlib = { path = "../../userlib" }

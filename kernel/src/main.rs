@@ -82,7 +82,7 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
     assert_eq!(sum, 499500);
     kprintln!("[redoubt] heap smoke test ok (sum of 0..1000 = {sum})");
 
-    // ---- address spaces -----------------------------------------------------
+    // ---- userspace ----------------------------------------------------------
     // register the kernel's own address space first
     paging::register_address_space(x86_64::registers::control::Cr3::read().0.start_address());
 
