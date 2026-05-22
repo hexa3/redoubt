@@ -1,3 +1,11 @@
+//! ps/2 keyboard input.
+//!
+//! IRQ1 (interrupts.rs) gives us raw scancodes, this file turns them
+//! into bytes, and either hands them to a waiting reader right away or queues
+//! them for the next SYS_INPUT_READ. decoding is super basic:
+//! scancode set 1, us layout, shift, and extended (E0) keys
+//! ignored. enough to type commands, it's not a real usb hid thing
+
 use alloc::collections::VecDeque;
 use core::sync::atomic::{AtomicBool, Ordering};
 
