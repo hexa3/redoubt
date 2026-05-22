@@ -8,7 +8,7 @@ bootloader = { version = "0.11", default-features = false, features = ["bios"] }
 os-kernel = { path = "kernel", artifact = "bin", target = "x86_64-unknown-none" }
 
 [workspace]
-members = ["crypto", "kernel"]
+members = ["crypto", "kernel", "servers/console"]
 
 [profile.release]
 opt-level = 2
