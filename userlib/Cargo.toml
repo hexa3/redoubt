@@ -1,0 +1,10 @@
+[package]
+name = "redoubt-userlib"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+name = "redoubt_userlib"
+path = "src/lib.rs"
+test = false
+doctest = false
