@@ -30,6 +30,8 @@ pub static BOOTLOADER_CONFIG: BootloaderConfig = {
 
 entry_point!(kernel_main, config = &BOOTLOADER_CONFIG);
 
+static CONSOLE_ELF: &[u8] = include_bytes!(env!("REDOUBT_CONSOLE_PATH"));
+
 fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
     serial::init();
     kprintln!("[redoubt] kernel v0.1 booting");
@@ -83,6 +85,7 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
     kprintln!("[redoubt] heap smoke test ok (sum of 0..1000 = {sum})");
 
     // ---- userspace ----------------------------------------------------------
+    kprintln!("console elf is {} bytes", CONSOLE_ELF.len());
     // register the kernel's own address space first
     paging::register_address_space(x86_64::registers::control::Cr3::read().0.start_address());
 
