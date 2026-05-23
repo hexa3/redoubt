@@ -14,6 +14,7 @@ mod input;
 mod interrupts;
 mod paging;
 mod serial;
+mod task;
 
 use core::panic::PanicInfo;
 
@@ -85,7 +86,7 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
     kprintln!("[redoubt] heap smoke test ok (sum of 0..1000 = {sum})");
 
     // ---- userspace ----------------------------------------------------------
-    kprintln!("console elf is {} bytes", CONSOLE_ELF.len());
+    task::check_elf(CONSOLE_ELF);
     // register the kernel's own address space first
     paging::register_address_space(x86_64::registers::control::Cr3::read().0.start_address());
 
