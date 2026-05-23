@@ -15,6 +15,7 @@ mod interrupts;
 mod paging;
 mod serial;
 mod task;
+mod trap;
 
 use core::panic::PanicInfo;
 
