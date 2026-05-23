@@ -86,9 +86,7 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
     kprintln!("[redoubt] heap smoke test ok (sum of 0..1000 = {sum})");
 
     // ---- userspace ----------------------------------------------------------
-    let cr3 = paging::new_address_space().unwrap();
-    let entry = task::load_elf(cr3, CONSOLE_ELF);
-    kprintln!("loaded console, entry {:#x}", entry);
+    let (_cr3, _entry) = task::spawn_user(CONSOLE_ELF);
     // register the kernel's own address space first
     paging::register_address_space(x86_64::registers::control::Cr3::read().0.start_address());
 

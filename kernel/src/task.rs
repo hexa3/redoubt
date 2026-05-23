@@ -5,6 +5,27 @@ use crate::frame;
 use crate::kprintln;
 use crate::paging;
 
+/// make an address space with the program and a stack in it
+pub fn spawn_user(elf: &[u8]) -> (PhysAddr, u64) {
+    let cr3 = paging::new_address_space().unwrap();
+    let entry = load_elf(cr3, elf);
+    // 64k stack right below 0x7f000000
+    for i in 0..16 {
+        let fr = frame::alloc_frames(1).unwrap();
+        let flags = PageTableFlags::PRESENT
+            | PageTableFlags::WRITABLE
+            | PageTableFlags::NO_EXECUTE
+            | PageTableFlags::USER_ACCESSIBLE;
+        let va = VirtAddr::new(0x7f00_0000 - 0x10000 + i * 4096);
+        paging::map_page_in(cr3, va, fr, flags).unwrap();
+    }
+    kprintln!(
+        "[redoubt] spawned task entry={entry:#x} cr3={:#x}",
+        cr3.as_u64()
+    );
+    (cr3, entry)
+}
+
 pub fn load_elf(cr3: PhysAddr, elf: &[u8]) -> u64 {
     if &elf[0..4] != b"\x7fELF" {
         panic!("not an elf");
