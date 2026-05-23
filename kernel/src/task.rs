@@ -33,10 +33,12 @@ pub fn load_elf(cr3: PhysAddr, elf: &[u8]) -> u64 {
             paging::map_page_in(cr3, VirtAddr::new(page), fr, flags).unwrap();
             page += 4096;
         }
-        // copy the file bytes in
-        let pa = paging::translate(cr3, VirtAddr::new(vaddr)).unwrap();
-        let dst = paging::phys_to_virt(pa).as_mut_ptr::<u8>();
-        unsafe { core::ptr::copy_nonoverlapping(elf[offset..].as_ptr(), dst, filesz) };
+        // copy the file bytes in, one byte at a time.
+        for (i, byte) in elf[offset..offset + filesz].iter().enumerate() {
+            let va = VirtAddr::new(vaddr + i as u64);
+            let pa = paging::translate(cr3, va).unwrap();
+            unsafe { (paging::phys_to_virt(pa).as_u64() as *mut u8).write(*byte) };
+        }
     }
     entry
 }
