@@ -3,8 +3,9 @@
 
 use redoubt_userlib as _;
 
-// first user program! doesn't do anything yet
 #[no_mangle]
 fn main() -> ! {
+    // does the kernel see this?
+    unsafe { core::arch::asm!("int3") };
     loop {}
 }
