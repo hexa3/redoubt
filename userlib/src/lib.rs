@@ -2,6 +2,29 @@
 
 #![no_std]
 
+pub mod sys {
+    pub const SYS_DEBUG_WRITE: u64 = 3;
+
+    pub unsafe fn syscall3(n: u64, a0: u64, a1: u64, a2: u64) -> u64 {
+        let ret: u64;
+        unsafe {
+            core::arch::asm!(
+                "int 0x80",
+                inlateout("rax") n => ret,
+                in("rdi") a0,
+                in("rsi") a1,
+                in("rdx") a2,
+                options(nostack)
+            );
+        }
+        ret
+    }
+
+    pub fn debug_write(b: &[u8]) -> u64 {
+        unsafe { syscall3(SYS_DEBUG_WRITE, b.as_ptr() as u64, b.len() as u64, 0) }
+    }
+}
+
 #[panic_handler]
 fn panic(_info: &core::panic::PanicInfo) -> ! {
     loop {}
