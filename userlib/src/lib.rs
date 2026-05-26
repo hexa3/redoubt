@@ -34,8 +34,11 @@ pub mod sys {
 }
 
 #[panic_handler]
-fn panic(_info: &core::panic::PanicInfo) -> ! {
-    loop {}
+fn panic(info: &core::panic::PanicInfo) -> ! {
+    // print it and die. there's no unwinding in no_std anyway.
+    sys::debug_write(b"userspace panic: ");
+    let _ = info;
+    sys::exit(101)
 }
 
 extern "Rust" {
