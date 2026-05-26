@@ -3,6 +3,7 @@
 #![no_std]
 
 pub mod sys {
+    pub const SYS_EXIT: u64 = 1;
     pub const SYS_DEBUG_WRITE: u64 = 3;
 
     pub unsafe fn syscall3(n: u64, a0: u64, a1: u64, a2: u64) -> u64 {
@@ -22,6 +23,13 @@ pub mod sys {
 
     pub fn debug_write(b: &[u8]) -> u64 {
         unsafe { syscall3(SYS_DEBUG_WRITE, b.as_ptr() as u64, b.len() as u64, 0) }
+    }
+
+    pub fn exit(code: u64) -> ! {
+        unsafe { syscall3(SYS_EXIT, code, 0, 0) };
+        loop {
+            core::hint::spin_loop();
+        }
     }
 }
 
