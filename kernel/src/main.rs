@@ -13,6 +13,7 @@ mod heap;
 mod input;
 mod interrupts;
 mod paging;
+mod sched;
 mod serial;
 mod task;
 mod trap;
@@ -87,20 +88,12 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
     kprintln!("[redoubt] heap smoke test ok (sum of 0..1000 = {sum})");
 
     // ---- userspace ----------------------------------------------------------
-    let (_cr3, _entry) = task::spawn_user(CONSOLE_ELF);
+    let (cr3, entry) = task::spawn_user(CONSOLE_ELF);
     // register the kernel's own address space first
     paging::register_address_space(x86_64::registers::control::Cr3::read().0.start_address());
 
-    x86_64::instructions::interrupts::enable();
-    let mut last = 0;
-    loop {
-        x86_64::instructions::hlt();
-        let n = input::pending();
-        if n != last {
-            kprintln!("{} keys waiting", n);
-            last = n;
-        }
-    }
+    kprintln!("[redoubt] jumping to user mode");
+    sched::kickoff(cr3, entry)
 }
 
 fn enable_write_protect_and_nxe() {
