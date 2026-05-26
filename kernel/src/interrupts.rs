@@ -120,10 +120,6 @@ extern "x86-interrupt" fn page_fault_handler(
     let cr2 = x86_64::registers::control::Cr2::read()
         .map(|a| a.as_u64())
         .unwrap_or(0);
-    // debug: walk the tables and print flags
-    let l4 = crate::paging::current_pml4();
-    let e = &l4[x86_64::VirtAddr::new(cr2).p4_index()];
-    kprintln!("pml4 entry for {:#x}: {:?}", cr2, e.flags());
     kprintln!(
         "[redoubt] EXC #PF page fault addr={cr2:#x} err={error_code:?} ip={:#x}",
         frame.instruction_pointer.as_u64()
