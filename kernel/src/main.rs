@@ -15,6 +15,7 @@ mod interrupts;
 mod paging;
 mod sched;
 mod serial;
+mod syscall;
 mod task;
 mod trap;
 

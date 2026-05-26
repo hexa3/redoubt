@@ -3,6 +3,9 @@ use core::arch::asm;
 use x86_64::{PhysAddr, VirtAddr};
 
 use crate::gdt;
+use crate::kprintln;
+use crate::syscall;
+use crate::trap;
 use crate::trap::TrapFrame;
 
 // kernel stack for when the cpu comes back from user mode
@@ -13,6 +16,18 @@ pub fn set_tss_rsp0(top: VirtAddr) {
     unsafe {
         let tss = &mut *(addr as *mut x86_64::structures::tss::TaskStateSegment);
         tss.privilege_stack_table[0] = top;
+    }
+}
+
+/// called from the trap asm. returns the TrapFrame pointer to iretq through
+#[no_mangle]
+pub unsafe extern "sysv64" fn handle_trap(
+    frame_ptr: *mut TrapFrame,
+    vector: u64,
+) -> *mut TrapFrame {
+    match vector {
+        trap::VECTOR_SYSCALL => syscall::dispatch(frame_ptr),
+        _ => frame_ptr,
     }
 }
 

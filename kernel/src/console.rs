@@ -15,7 +15,7 @@ pub fn write_args(args: fmt::Arguments) {
     }
 }
 
-/// plain string version
+/// plain string version for the syscalls
 pub fn write_str(s: &str) {
     write_args(format_args!("{s}"));
 }
