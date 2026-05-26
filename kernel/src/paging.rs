@@ -35,9 +35,12 @@ fn next_table_mut(entry: &mut PageTableEntry) -> Option<&'static mut PageTable> 
         let frame = frame::alloc_frames(1)?;
         let vaddr = phys_to_virt(frame).as_mut_ptr::<u8>();
         unsafe { core::ptr::write_bytes(vaddr, 0, 4096) };
-        // note: no NO_EXECUTE here, NX on the middle levels applies to everything below
-        // and that would quietly make whole regions non executable.
-        entry.set_addr(frame, PageTableFlags::PRESENT | PageTableFlags::WRITABLE);
+        // note 1: no NO_EXECUTE here, NX on the middle levels applies to everything below.
+        // note 2: USER_ACCESSIBLE here, U/S gets ANDed across levels.
+        entry.set_addr(
+            frame,
+            PageTableFlags::PRESENT | PageTableFlags::WRITABLE | PageTableFlags::USER_ACCESSIBLE,
+        );
         tlb::flush_all();
     }
     Some(table_of(entry))
