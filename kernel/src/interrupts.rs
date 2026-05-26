@@ -225,6 +225,11 @@ pub fn init() {
         idt.simd_floating_point.set_handler_fn(simd_fp_handler);
         idt.security_exception.set_handler_fn(security_handler);
         idt[TIMER_IRQ].set_handler_fn(timer_handler);
+        unsafe {
+            idt[0x80]
+                .set_handler_addr(x86_64::VirtAddr::new(crate::trap::stub_addr_syscall()))
+                .set_privilege_level(x86_64::PrivilegeLevel::Ring3);
+        }
         idt[KEYBOARD_IRQ].set_handler_fn(keyboard_handler);
         idt[PIC_1_OFFSET + 7].set_handler_fn(spurious_irq7);
         idt[PIC_2_OFFSET + 7].set_handler_fn(spurious_irq15);

@@ -1,24 +1,27 @@
+use core::arch::global_asm;
+
 /// all the registers saved on every ring3->ring0 trap
 ///
+/// has to match `trap_stub` below (lowest address first):
 /// gp registers pushed by my code, then the five the cpu pushes.
 #[repr(C)]
 #[derive(Debug, Clone, Copy)]
 pub struct TrapFrame {
-    pub r15: u64,
-    pub r14: u64,
-    pub r13: u64,
-    pub r12: u64,
-    pub r11: u64,
-    pub r10: u64,
-    pub r9: u64,
-    pub r8: u64,
-    pub rdi: u64,
-    pub rsi: u64,
-    pub rbp: u64,
-    pub rbx: u64,
-    pub rdx: u64,
-    pub rcx: u64,
     pub rax: u64,
+    pub rcx: u64,
+    pub rdx: u64,
+    pub rbx: u64,
+    pub rbp: u64,
+    pub rsi: u64,
+    pub rdi: u64,
+    pub r8: u64,
+    pub r9: u64,
+    pub r10: u64,
+    pub r11: u64,
+    pub r12: u64,
+    pub r13: u64,
+    pub r14: u64,
+    pub r15: u64,
     pub rip: u64,
     pub cs: u64,
     pub rflags: u64,
@@ -53,4 +56,73 @@ impl TrapFrame {
             ss,
         }
     }
+}
+
+pub const VECTOR_SYSCALL: u64 = 0x80;
+
+global_asm!(
+    "
+.macro PUSHALL
+    push rax
+    push rcx
+    push rdx
+    push rbx
+    push rbp
+    push rsi
+    push rdi
+    push r8
+    push r9
+    push r10
+    push r11
+    push r12
+    push r13
+    push r14
+    push r15
+.endm
+
+.macro POPALL
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop r11
+    pop r10
+    pop r9
+    pop r8
+    pop rdi
+    pop rsi
+    pop rbp
+    pop rbx
+    pop rdx
+    pop rcx
+    pop rax
+.endm
+
+// rdi = frame ptr (set here), rsi = vector number, call into rust,
+// rust returns the frame pointer to resume in rax (could belong to a
+// different task: scheduler swapped stacks under us)
+.macro TRAP_STUB name:req, vector:req
+.globl \\name
+\\name:
+    PUSHALL
+    mov rdi, rsp
+    movabs rsi, \\vector
+    call handle_trap
+    mov rsp, rax
+    POPALL
+    iretq
+.endm
+
+TRAP_STUB trap_stub_syscall, {VECTOR_SYSCALL}
+",
+    VECTOR_SYSCALL = const VECTOR_SYSCALL,
+);
+
+extern "sysv64" {
+    fn handle_trap(frame: *mut TrapFrame, vector: u64) -> *mut TrapFrame;
+    fn trap_stub_syscall();
+}
+
+pub fn stub_addr_syscall() -> u64 {
+    trap_stub_syscall as *const () as usize as u64
 }
