@@ -19,6 +19,12 @@ pub fn dispatch(frame_ptr: *mut TrapFrame) -> *mut TrapFrame {
             crate::console::write_str(text);
             frame.rax = 0;
         }
+        2 => {
+            kprintln!("[redoubt] task exited (code={:#x})", frame.rdi);
+            loop {
+                x86_64::instructions::hlt();
+            }
+        }
         other => {
             kprintln!("[redoubt] unknown syscall {other:#x}");
             frame.rax = u64::MAX;

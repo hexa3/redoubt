@@ -3,7 +3,7 @@
 #![no_std]
 
 pub mod sys {
-    pub const SYS_EXIT: u64 = 1;
+    pub const SYS_EXIT: u64 = 2;
     pub const SYS_DEBUG_WRITE: u64 = 3;
 
     pub unsafe fn syscall3(n: u64, a0: u64, a1: u64, a2: u64) -> u64 {
