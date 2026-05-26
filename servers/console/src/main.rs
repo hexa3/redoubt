@@ -6,5 +6,5 @@ use redoubt_userlib::sys;
 #[no_mangle]
 fn main() -> ! {
     sys::debug_write(b"console: server up\n");
-    loop {}
+    sys::exit(0);
 }
