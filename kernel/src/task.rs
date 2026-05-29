@@ -48,6 +48,8 @@ pub fn load_elf(cr3: PhysAddr, elf: &[u8]) -> u64 {
         let mut page = start;
         while page < end {
             let fr = frame::alloc_frames(1).unwrap();
+            // zero it, bss has to start as zeros
+            unsafe { core::ptr::write_bytes(paging::phys_to_virt(fr).as_mut_ptr::<u8>(), 0, 4096) };
             let flags = PageTableFlags::PRESENT
                 | PageTableFlags::WRITABLE
                 | PageTableFlags::USER_ACCESSIBLE;
