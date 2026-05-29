@@ -171,11 +171,6 @@ extern "x86-interrupt" fn spurious_irq15(_frame: InterruptStackFrame) {
     unsafe { PICS.lock().notify_end_of_interrupt(PIC_2_OFFSET + 7) };
 }
 
-extern "x86-interrupt" fn timer_handler(_frame: InterruptStackFrame) {
-    bump_tick();
-    unsafe { PICS.lock().notify_end_of_interrupt(TIMER_IRQ) };
-}
-
 extern "x86-interrupt" fn keyboard_handler(_frame: InterruptStackFrame) {
     let sc = crate::serial::port_in(0x60);
     crate::input::on_scancode(sc);
@@ -224,8 +219,9 @@ pub fn init() {
         idt.machine_check.set_handler_fn(machine_check_handler);
         idt.simd_floating_point.set_handler_fn(simd_fp_handler);
         idt.security_exception.set_handler_fn(security_handler);
-        idt[TIMER_IRQ].set_handler_fn(timer_handler);
+        // timer + syscall go through my own asm stubs that build TrapFrames
         unsafe {
+            idt[TIMER_IRQ].set_handler_addr(x86_64::VirtAddr::new(crate::trap::stub_addr_timer()));
             idt[0x80]
                 .set_handler_addr(x86_64::VirtAddr::new(crate::trap::stub_addr_syscall()))
                 .set_privilege_level(x86_64::PrivilegeLevel::Ring3);
