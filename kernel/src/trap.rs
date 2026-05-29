@@ -58,6 +58,7 @@ impl TrapFrame {
     }
 }
 
+pub const VECTOR_TIMER: u64 = 32;
 pub const VECTOR_SYSCALL: u64 = 0x80;
 
 global_asm!(
@@ -113,14 +114,22 @@ global_asm!(
     iretq
 .endm
 
+TRAP_STUB trap_stub_timer, {VECTOR_TIMER}
 TRAP_STUB trap_stub_syscall, {VECTOR_SYSCALL}
 ",
+    VECTOR_TIMER = const VECTOR_TIMER,
     VECTOR_SYSCALL = const VECTOR_SYSCALL,
 );
 
 extern "sysv64" {
     fn handle_trap(frame: *mut TrapFrame, vector: u64) -> *mut TrapFrame;
+    fn trap_stub_timer();
     fn trap_stub_syscall();
+}
+
+/// address of the asm stubs, for setting up the idt with set_handler_addr
+pub fn stub_addr_timer() -> u64 {
+    trap_stub_timer as *const () as usize as u64
 }
 
 pub fn stub_addr_syscall() -> u64 {

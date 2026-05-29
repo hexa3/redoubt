@@ -3,6 +3,7 @@ use core::arch::asm;
 use x86_64::{PhysAddr, VirtAddr};
 
 use crate::gdt;
+use crate::interrupts::{self, PICS};
 use crate::kprintln;
 use crate::syscall;
 use crate::trap;
@@ -26,6 +27,11 @@ pub unsafe extern "sysv64" fn handle_trap(
     vector: u64,
 ) -> *mut TrapFrame {
     match vector {
+        trap::VECTOR_TIMER => {
+            unsafe { PICS.lock().notify_end_of_interrupt(interrupts::TIMER_IRQ) };
+            interrupts::bump_tick();
+            frame_ptr
+        }
         trap::VECTOR_SYSCALL => syscall::dispatch(frame_ptr),
         _ => frame_ptr,
     }
