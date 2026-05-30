@@ -1,6 +1,8 @@
 //! ed25519 (rfc 8032).
 //!
-//! - field math mod p = 2^255 - 19 in five 51-bit limbs.
+//! - field math in five 51-bit limbs, curve math in extended
+//!   homogeneous coords (X:Y:Z:T) with the add-2008-hwcd-3
+//!   formulas for a = -1, same one does adding and doubling.
 //! - d and sqrt(-1) get computed at runtime from p instead of
 //!   copied by hand.
 
@@ -287,4 +289,49 @@ fn d_constant() -> Fe {
 fn sqrt_m1() -> Fe {
     static SQRT_M1: spin::Once<Fe> = spin::Once::new();
     *SQRT_M1.call_once(|| Fe::from_u64(2).pow_bytes_exp(&exp_shr(exp_p_minus(1), 2)))
+}
+
+#[derive(Clone, Copy)]
+struct Point {
+    x: Fe,
+    y: Fe,
+    z: Fe,
+    t: Fe,
+}
+
+impl Point {
+    fn identity() -> Point {
+        Point {
+            x: Fe::ZERO,
+            y: Fe::ONE,
+            z: Fe::ONE,
+            t: Fe::ZERO,
+        }
+    }
+
+    fn eq(self, other: Point) -> bool {
+        self.x.mul(other.z).eq(other.x.mul(self.z)) && self.y.mul(other.z).eq(other.y.mul(self.z))
+    }
+
+    /// addition that also works for doubling, twisted edwards
+    /// a = -1 extended coords. checked against a seperate
+    /// affine version and the rfc 8032 vectors.
+    fn add(self, q: Point) -> Point {
+        let d = d_constant();
+        let a = self.y.sub(self.x).mul(q.y.sub(q.x));
+        let b = self.y.add(self.x).mul(q.y.add(q.x));
+        let c = self.t.add(self.t).mul(q.t).mul(d);
+        let dd = self.z.add(self.z).mul(q.z);
+        let e = b.sub(a);
+        let f = dd.sub(c);
+        let g = dd.add(c);
+        let h = b.add(a);
+        Point {
+            x: e.mul(f),
+            y: g.mul(h),
+            z: f.mul(g),
+            t: e.mul(h),
+        }
+    }
+
 }
