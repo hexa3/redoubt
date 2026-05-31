@@ -34,7 +34,7 @@ pub fn dispatch(frame_ptr: *mut TrapFrame) -> *mut TrapFrame {
             match copy_from_user(current_cr3(), frame.rdi, len) {
                 Some(bytes) => {
                     let text = core::str::from_utf8(&bytes).unwrap_or("<binary>\n");
-                    crate::console::write_str(text);
+                    kprint_raw(text);
                     frame.rax = E_OK;
                 }
                 None => frame.rax = E_CAP_MISSING,
@@ -58,6 +58,10 @@ pub fn dispatch(frame_ptr: *mut TrapFrame) -> *mut TrapFrame {
 
 fn current_cr3() -> x86_64::PhysAddr {
     x86_64::registers::control::Cr3::read().0.start_address()
+}
+
+fn kprint_raw(s: &str) {
+    crate::console::write_str(s);
 }
 
 /// read user memory through the trapping task's own page tables
@@ -92,4 +96,17 @@ fn copy_to_user(cr3: x86_64::PhysAddr, dst: u64, src: &[u8]) -> bool {
         unsafe { (paging::phys_to_virt(pa).as_u64() as *mut u8).write(*b) };
     }
     true
+}
+
+fn itoa_small(mut v: usize) -> alloc::string::String {
+    if v == 0 {
+        return "0".into();
+    }
+    let mut digits = alloc::vec::Vec::new();
+    while v > 0 {
+        digits.push(b'0' + (v % 10) as u8);
+        v /= 10;
+    }
+    digits.reverse();
+    alloc::string::String::from_utf8(digits).unwrap()
 }
