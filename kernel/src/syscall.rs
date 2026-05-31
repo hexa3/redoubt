@@ -3,6 +3,12 @@ use crate::paging;
 use crate::task;
 use crate::trap::TrapFrame;
 
+pub mod num {
+    pub const YIELD: u64 = 1;
+    pub const EXIT: u64 = 2;
+    pub const DEBUG_WRITE: u64 = 3;
+}
+
 pub const E_OK: u64 = 0;
 pub const E_CAP_MISSING: u64 = 1;
 pub const E_CAP_DENIED: u64 = 2;
@@ -28,7 +34,7 @@ pub fn dispatch(frame_ptr: *mut TrapFrame) -> *mut TrapFrame {
         frame.rdx
     );
     match frame.rax {
-        3 => {
+        num::DEBUG_WRITE => {
             // debug write: rdi = ptr, rsi = len
             let len = (frame.rsi as usize).min(512);
             match copy_from_user(current_cr3(), frame.rdi, len) {
@@ -40,7 +46,7 @@ pub fn dispatch(frame_ptr: *mut TrapFrame) -> *mut TrapFrame {
                 None => frame.rax = E_CAP_MISSING,
             }
         }
-        2 => {
+        num::EXIT => {
             kprintln!("[redoubt] task exited (code={:#x})", frame.rdi);
             loop {
                 x86_64::instructions::hlt();

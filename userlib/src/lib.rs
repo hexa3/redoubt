@@ -5,6 +5,7 @@
 extern crate alloc;
 
 pub mod sys {
+    // has to match kernel/src/syscall.rs num::*
     pub const SYS_EXIT: u64 = 2;
     pub const SYS_DEBUG_WRITE: u64 = 3;
 
