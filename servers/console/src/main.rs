@@ -1,10 +1,15 @@
 #![no_std]
 #![no_main]
 
+extern crate alloc;
+
 use redoubt_userlib::sys;
 
 #[no_mangle]
 fn main() -> ! {
-    sys::debug_write(b"console: server up\n");
+    let mut text = alloc::vec::Vec::new();
+    text.extend_from_slice(b"console: server up");
+    text.push(b'\n');
+    sys::debug_write(&text);
     sys::exit(0);
 }
