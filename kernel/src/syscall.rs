@@ -3,6 +3,21 @@ use crate::paging;
 use crate::task;
 use crate::trap::TrapFrame;
 
+pub const E_OK: u64 = 0;
+pub const E_CAP_MISSING: u64 = 1;
+pub const E_CAP_DENIED: u64 = 2;
+pub const E_NO_REPLY_WAITING: u64 = 4;
+pub const E_BAD_ARG: u64 = 5;
+pub const E_NO_CHILDREN: u64 = 6;
+
+/// syscall abi (int 0x80): number in rax, args in rdi,rsi,rdx,r10,r8,r9,
+/// result in rax
+struct Args([u64; 6]);
+
+fn args_of(f: &TrapFrame) -> Args {
+    Args([f.rdi, f.rsi, f.rdx, f.r10, f.r8, f.r9])
+}
+
 pub fn dispatch(frame_ptr: *mut TrapFrame) -> *mut TrapFrame {
     let frame = unsafe { &mut *frame_ptr };
     kprintln!(
@@ -20,9 +35,9 @@ pub fn dispatch(frame_ptr: *mut TrapFrame) -> *mut TrapFrame {
                 Some(bytes) => {
                     let text = core::str::from_utf8(&bytes).unwrap_or("<binary>\n");
                     crate::console::write_str(text);
-                    frame.rax = 0;
+                    frame.rax = E_OK;
                 }
-                None => frame.rax = 1,
+                None => frame.rax = E_CAP_MISSING,
             }
         }
         2 => {
