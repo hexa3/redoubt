@@ -1,3 +1,5 @@
+use alloc::vec::Vec;
+
 use x86_64::structures::paging::PageTableFlags;
 use x86_64::{PhysAddr, VirtAddr};
 
@@ -5,10 +7,14 @@ use crate::frame;
 use crate::kprintln;
 use crate::paging;
 
+/// where things go in user memory
+pub const USER_STACK_TOP: u64 = 0x0000_7f00_0000;
+pub const USER_STACK_BYTES: u64 = 64 * 1024;
+
 /// make an address space with the program and a stack in it
 pub fn spawn_user(elf: &[u8]) -> (PhysAddr, u64) {
     let cr3 = paging::new_address_space().unwrap();
-    let entry = load_elf(cr3, elf);
+    let (entry, _pages) = load_elf(cr3, elf).expect("bad elf");
     // 64k stack right below 0x7f000000
     for i in 0..16 {
         let fr = frame::alloc_frames(1).unwrap();
@@ -26,44 +32,155 @@ pub fn spawn_user(elf: &[u8]) -> (PhysAddr, u64) {
     (cr3, entry)
 }
 
-pub fn load_elf(cr3: PhysAddr, elf: &[u8]) -> u64 {
-    if &elf[0..4] != b"\x7fELF" {
-        panic!("not an elf");
+/// read a static little endian x86-64 elf and copy its PT_LOAD
+/// segments into `cr3`. small but paranoid: every field that
+/// could make us write outside our own mappings gets checked first.
+/// returns the entry point and how many leaf pages got mapped
+fn load_elf(cr3: PhysAddr, elf: &[u8]) -> Result<(u64, u64), ()> {
+    if elf.len() < 0x40 {
+        return Err(());
     }
+    if &elf[0..4] != b"\x7fELF" || elf[4] != 2 || elf[5] != 1 || elf[6] != 1 {
+        return Err(()); // magic / class / endianness / version
+    }
+    if rd16(elf, 0x12) != 0x3e {
+        return Err(()); // not x86-64
+    }
+    if rd16(elf, 0x10) != 2 {
+        return Err(()); // has to be ET_EXEC, i dont do relocations
+    }
+
     let entry = rd(elf, 0x18);
     let phoff = rd(elf, 0x20) as usize;
     let phentsize = rd16(elf, 0x36) as usize;
     let phnum = rd16(elf, 0x38) as usize;
+
+    if phnum > 32 {
+        return Err(());
+    }
+    let phend = phoff
+        .checked_add(phnum.checked_mul(phentsize).ok_or(())?)
+        .ok_or(())?;
+    if phend > elf.len() {
+        return Err(());
+    }
+
+    const PT_LOAD: u32 = 1;
+    const PAGE_SIZE: u64 = 4096;
+    const USER_LOAD_LIMIT: u64 = USER_STACK_TOP - USER_STACK_BYTES;
+    let mut entry_is_executable = false;
+    struct LoadSegment {
+        flags: u32,
+        offset: usize,
+        vaddr: u64,
+        filesz: usize,
+        page_start: u64,
+        page_end: u64,
+    }
+    let mut segments = Vec::new();
+
+    // check the whole load plan before allocating or mapping anything
+    // like if two PT_LOADs share a page, a later segment would
+    // replace a page from an earlier one and leak its frame.
     for i in 0..phnum {
         let ph = phoff + i * phentsize;
-        if rd32(elf, ph) != 1 {
-            continue; // not PT_LOAD
+        if rd32(elf, ph) != PT_LOAD {
+            continue;
         }
-        let offset = rd(elf, ph + 8) as usize;
-        let vaddr = rd(elf, ph + 16);
-        let filesz = rd(elf, ph + 32) as usize;
-        let memsz = rd(elf, ph + 40);
-        let start = vaddr & !0xfff;
-        let end = (vaddr + memsz + 0xfff) & !0xfff;
-        let mut page = start;
-        while page < end {
-            let fr = frame::alloc_frames(1).unwrap();
-            // zero it, bss has to start as zeros
+        let p_flags = rd32(elf, ph + 4);
+        let p_offset = usize::try_from(rd(elf, ph + 8)).map_err(|_| ())?;
+        let p_vaddr = rd(elf, ph + 16);
+        let p_filesz = usize::try_from(rd(elf, ph + 32)).map_err(|_| ())?;
+        let p_memsz = usize::try_from(rd(elf, ph + 40)).map_err(|_| ())?;
+        let p_align = rd(elf, ph + 48);
+
+        if p_memsz == 0 {
+            continue;
+        }
+        if p_offset.checked_add(p_filesz).ok_or(())? > elf.len() {
+            return Err(());
+        }
+        if p_filesz > p_memsz {
+            return Err(());
+        }
+        if p_align > 1
+            && (!p_align.is_power_of_two() || p_vaddr % p_align != (p_offset as u64) % p_align)
+        {
+            return Err(());
+        }
+        let segment_end = p_vaddr.checked_add(p_memsz as u64).ok_or(())?;
+        let page_start = p_vaddr & !(PAGE_SIZE - 1);
+        let page_end = segment_end.checked_add(PAGE_SIZE - 1).ok_or(())? & !(PAGE_SIZE - 1);
+        if page_start < PAGE_SIZE || page_end > USER_LOAD_LIMIT {
+            return Err(()); // segments stay out of the stack region
+        }
+        // never make a user page thats writable and executable.
+        if p_flags & 0b11 == 0b11 {
+            return Err(());
+        }
+        if p_flags & 1 != 0 && entry >= p_vaddr && entry < segment_end {
+            entry_is_executable = true;
+        }
+
+        if segments
+            .iter()
+            .any(|other: &LoadSegment| page_start < other.page_end && other.page_start < page_end)
+        {
+            return Err(());
+        }
+        segments.push(LoadSegment {
+            flags: p_flags,
+            offset: p_offset,
+            vaddr: p_vaddr,
+            filesz: p_filesz,
+            page_start,
+            page_end,
+        });
+    }
+
+    let mut elf_pages: u64 = 0;
+    for segment in segments {
+        let rw = PageTableFlags::PRESENT
+            | PageTableFlags::WRITABLE
+            | PageTableFlags::NO_EXECUTE
+            | PageTableFlags::USER_ACCESSIBLE;
+        for page in (segment.page_start..segment.page_end).step_by(PAGE_SIZE as usize) {
+            let fr = frame::alloc_frames(1).ok_or(())?;
             unsafe { core::ptr::write_bytes(paging::phys_to_virt(fr).as_mut_ptr::<u8>(), 0, 4096) };
-            let flags = PageTableFlags::PRESENT
-                | PageTableFlags::WRITABLE
-                | PageTableFlags::USER_ACCESSIBLE;
-            paging::map_page_in(cr3, VirtAddr::new(page), fr, flags).unwrap();
-            page += 4096;
+            if paging::map_page_in(cr3, VirtAddr::new(page), fr, rw).is_err() {
+                frame::free_frames(fr, 1);
+                return Err(());
+            }
+            elf_pages += 1;
         }
-        // copy the file bytes in, one byte at a time.
-        for (i, byte) in elf[offset..offset + filesz].iter().enumerate() {
-            let va = VirtAddr::new(vaddr + i as u64);
-            let pa = paging::translate(cr3, va).unwrap();
-            unsafe { (paging::phys_to_virt(pa).as_u64() as *mut u8).write(*byte) };
+
+        unsafe {
+            for (i, byte) in elf[segment.offset..segment.offset + segment.filesz]
+                .iter()
+                .enumerate()
+            {
+                let va = VirtAddr::new(segment.vaddr + i as u64);
+                let pa = paging::translate(cr3, va).ok_or(())?;
+                (paging::phys_to_virt(pa).as_u64() as *mut u8).write(*byte);
+            }
+        }
+
+        let mut final_flags = PageTableFlags::PRESENT | PageTableFlags::USER_ACCESSIBLE;
+        if segment.flags & 2 != 0 {
+            final_flags |= PageTableFlags::WRITABLE;
+        }
+        if segment.flags & 1 == 0 {
+            final_flags |= PageTableFlags::NO_EXECUTE;
+        }
+        for page in (segment.page_start..segment.page_end).step_by(PAGE_SIZE as usize) {
+            let pa = paging::translate(cr3, VirtAddr::new(page)).ok_or(())?;
+            paging::map_page_in(cr3, VirtAddr::new(page), pa, final_flags)?;
         }
     }
-    entry
+    if !entry_is_executable {
+        return Err(()); // entry has to be inside an executable loaded segment
+    }
+    Ok((entry, elf_pages))
 }
 
 fn rd(elf: &[u8], off: usize) -> u64 {
