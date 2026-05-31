@@ -11,6 +11,15 @@ use crate::paging;
 pub const USER_STACK_TOP: u64 = 0x0000_7f00_0000;
 pub const USER_STACK_BYTES: u64 = 64 * 1024;
 
+/// whether `[start, start + len)` is completely in the user part of an
+/// address space. kernel mappings are shared into every task's page table.
+pub fn user_range_valid(start: u64, len: usize) -> bool {
+    let Some(end) = start.checked_add(len as u64) else {
+        return false;
+    };
+    start < USER_STACK_TOP && end <= USER_STACK_TOP
+}
+
 /// make an address space with the program and a stack in it
 pub fn spawn_user(elf: &[u8]) -> (PhysAddr, u64) {
     let cr3 = paging::new_address_space().unwrap();
