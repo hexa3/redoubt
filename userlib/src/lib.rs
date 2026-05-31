@@ -8,27 +8,93 @@ pub mod sys {
     pub const SYS_EXIT: u64 = 2;
     pub const SYS_DEBUG_WRITE: u64 = 3;
 
-    pub unsafe fn syscall3(n: u64, a0: u64, a1: u64, a2: u64) -> u64 {
-        let ret: u64;
+    /// all the registers a syscall gives back (blocking calls get woken with
+    /// reply data put in the argument registers).
+    #[derive(Debug, Clone, Copy)]
+    pub struct Ret {
+        pub rax: u64,
+        pub a0: u64,
+        pub a1: u64,
+        pub a2: u64,
+        pub a3: u64,
+        pub a4: u64,
+        pub a5: u64,
+    }
+
+    /// number in rax, args in rdi,rsi,rdx,r10,r8,r9 (all six)
+    ///
+    /// # Safety
+    ///
+    /// this does a raw kernel syscall. callers have to follow the
+    /// syscall's rules for pointers, caps and lifetimes. use
+    /// the typed wrappers in this file whenever there is one.
+    #[inline]
+    pub unsafe fn raw_full(n: u64, a0: u64, a1: u64, a2: u64, a3: u64, a4: u64, a5: u64) -> Ret {
+        use core::arch::asm;
+        let mut rax_out: u64;
+        let mut rdi_out: u64;
+        let mut rsi_out: u64;
+        let mut rdx_out: u64;
+        let mut r10_out: u64;
+        let mut r8_out: u64;
+        let mut r9_out: u64;
         unsafe {
-            core::arch::asm!(
+            asm!(
                 "int 0x80",
-                inlateout("rax") n => ret,
-                in("rdi") a0,
-                in("rsi") a1,
-                in("rdx") a2,
+                inlateout("rax") n => rax_out,
+                inlateout("rdi") a0 => rdi_out,
+                inlateout("rsi") a1 => rsi_out,
+                inlateout("rdx") a2 => rdx_out,
+                inlateout("r10") a3 => r10_out,
+                inlateout("r8") a4 => r8_out,
+                inlateout("r9") a5 => r9_out,
                 options(nostack)
             );
         }
-        ret
+        Ret {
+            rax: rax_out,
+            a0: rdi_out,
+            a1: rsi_out,
+            a2: rdx_out,
+            a3: r10_out,
+            a4: r8_out,
+            a5: r9_out,
+        }
     }
 
     pub fn debug_write(b: &[u8]) -> u64 {
-        unsafe { syscall3(SYS_DEBUG_WRITE, b.as_ptr() as u64, b.len() as u64, 0) }
+        unsafe {
+            raw_full(
+                SYS_DEBUG_WRITE,
+                b.as_ptr() as u64,
+                b.len() as u64,
+                0,
+                0,
+                0,
+                0,
+            )
+            .rax
+        }
+    }
+
+    /// print as is: no [tid] prefix, no newline fixing
+    pub fn debug_write_raw(b: &[u8]) -> u64 {
+        unsafe {
+            raw_full(
+                SYS_DEBUG_WRITE,
+                b.as_ptr() as u64,
+                b.len() as u64,
+                1,
+                0,
+                0,
+                0,
+            )
+            .rax
+        }
     }
 
     pub fn exit(code: u64) -> ! {
-        unsafe { syscall3(SYS_EXIT, code, 0, 0) };
+        unsafe { raw_full(SYS_EXIT, code, 0, 0, 0, 0, 0) };
         loop {
             core::hint::spin_loop();
         }
