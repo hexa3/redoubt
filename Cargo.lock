@@ -214,18 +214,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "42f5e15c9953c5e4ccceeb2e7382a716482c34515315f7b03532b8b4e8393d2d"
 
 [[package]]
-name = "os-kernel"
-version = "0.1.0"
-dependencies = [
- "bootloader_api",
- "linked_list_allocator",
- "pic8259",
- "redoubt-console",
- "spin",
- "x86_64",
-]
-
-[[package]]
 name = "pic8259"
 version = "0.11.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -269,7 +257,7 @@ name = "redoubt-build"
 version = "0.1.0"
 dependencies = [
  "bootloader",
- "os-kernel",
+ "redoubt-kernel",
 ]
 
 [[package]]
@@ -284,6 +272,18 @@ name = "redoubt-crypto"
 version = "0.1.0"
 dependencies = [
  "spin",
+]
+
+[[package]]
+name = "redoubt-kernel"
+version = "0.1.0"
+dependencies = [
+ "bootloader_api",
+ "linked_list_allocator",
+ "pic8259",
+ "redoubt-console",
+ "spin",
+ "x86_64",
 ]
 
 [[package]]
