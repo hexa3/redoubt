@@ -162,7 +162,7 @@ fn free_user_subtree(pml4: PhysAddr) {
     frame::free_frames(pml4, 1);
 }
 
-/// tear down an address space: free its user frames and tables, and
+/// tear down a dead task's address space: free its user frames and tables, and
 /// unregister it.
 pub fn destroy_address_space(pml4: PhysAddr) {
     free_user_subtree(pml4);
