@@ -60,6 +60,31 @@ pub fn dispatch(frame_ptr: *mut TrapFrame) -> *mut TrapFrame {
     frame_ptr
 }
 
+/// cpu exceptions from ring 3 come here (see FAULT_STUB in trap.rs)
+#[no_mangle]
+pub unsafe extern "sysv64" fn handle_user_fault(
+    frame_ptr: *mut TrapFrame,
+    vector: u64,
+) -> *mut TrapFrame {
+    let frame = &*frame_ptr;
+    if frame.cs & 3 != 3 {
+        kprintln!(
+            "[redoubt] FATAL kernel exception #{vector} at {:#x}",
+            frame.rip
+        );
+        loop {
+            x86_64::instructions::hlt();
+        }
+    }
+    kprintln!(
+        "[redoubt] user task faulted: exception #{vector} at {:#x}; terminating",
+        frame.rip
+    );
+    loop {
+        x86_64::instructions::hlt();
+    }
+}
+
 // ------------------------------------------------------------------ helpers
 
 fn current_cr3() -> x86_64::PhysAddr {
