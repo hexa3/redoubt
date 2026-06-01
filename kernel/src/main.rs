@@ -90,7 +90,12 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
     kprintln!("[redoubt] heap smoke test ok (sum of 0..1000 = {sum})");
 
     // ---- userspace ----------------------------------------------------------
-    let (cr3, entry) = task::spawn_user(CONSOLE_ELF);
+    let tid = task::spawn_user(CONSOLE_ELF, "console", &[], None)
+        .expect("embedded console ELF is invalid");
+    let (cr3, entry) = task::with_tasks(|ts| {
+        let t = ts.iter().find(|t| t.id == tid).unwrap();
+        (t.cr3, t.entry)
+    });
     // register the kernel's own address space first
     paging::register_address_space(x86_64::registers::control::Cr3::read().0.start_address());
 

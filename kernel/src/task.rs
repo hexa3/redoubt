@@ -1,4 +1,6 @@
+use alloc::string::String;
 use alloc::vec::Vec;
+use core::sync::atomic::{AtomicUsize, Ordering};
 
 use x86_64::structures::paging::PageTableFlags;
 use x86_64::{PhysAddr, VirtAddr};
@@ -11,6 +13,8 @@ use crate::paging;
 pub const USER_STACK_TOP: u64 = 0x0000_7f00_0000;
 pub const USER_STACK_BYTES: u64 = 64 * 1024;
 
+static NEXT_TID: AtomicUsize = AtomicUsize::new(1);
+
 /// whether `[start, start + len)` is completely in the user part of an
 /// address space. kernel mappings are shared into every task's page table.
 pub fn user_range_valid(start: u64, len: usize) -> bool {
@@ -20,25 +24,74 @@ pub fn user_range_valid(start: u64, len: usize) -> bool {
     start < USER_STACK_TOP && end <= USER_STACK_TOP
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TaskState {
+    Ready,
+    Running,
+    /// exited, still holding stuff until its reaped (exit code can be read)
+    Zombie {
+        code: u64,
+    },
+}
+
+pub struct Task {
+    pub id: usize,
+    pub name: String,
+    pub state: TaskState,
+    pub cr3: PhysAddr,
+    pub entry: u64,
+    pub caps: Vec<Option<crate::caps::Cap>>,
+    /// parent task, if another task spawned it (None = the kernel did)
+    pub parent: Option<usize>,
+}
+
+static TASKS: spin::Mutex<Vec<Task>> = spin::Mutex::new(Vec::new());
+
+pub fn with_tasks<R>(f: impl FnOnce(&mut Vec<Task>) -> R) -> R {
+    let mut t = TASKS.lock();
+    f(&mut t)
+}
+
 /// make an address space with the program and a stack in it
-pub fn spawn_user(elf: &[u8]) -> (PhysAddr, u64) {
-    let cr3 = paging::new_address_space().unwrap();
-    let (entry, _pages) = load_elf(cr3, elf).expect("bad elf");
+pub fn spawn_user(
+    elf: &[u8],
+    name: &str,
+    caps: &[crate::caps::Cap],
+    parent: Option<usize>,
+) -> Result<usize, ()> {
+    let cr3 = paging::new_address_space().ok_or(())?;
+    let (entry, _pages) = load_elf(cr3, elf)?;
     // 64k stack right below 0x7f000000
     for i in 0..16 {
-        let fr = frame::alloc_frames(1).unwrap();
+        let fr = frame::alloc_frames(1).ok_or(())?;
         let flags = PageTableFlags::PRESENT
             | PageTableFlags::WRITABLE
             | PageTableFlags::NO_EXECUTE
             | PageTableFlags::USER_ACCESSIBLE;
         let va = VirtAddr::new(0x7f00_0000 - 0x10000 + i * 4096);
-        paging::map_page_in(cr3, va, fr, flags).unwrap();
+        paging::map_page_in(cr3, va, fr, flags)?;
     }
-    kprintln!(
-        "[redoubt] spawned task entry={entry:#x} cr3={:#x}",
-        cr3.as_u64()
-    );
-    (cr3, entry)
+    let id = NEXT_TID.fetch_add(1, Ordering::Relaxed);
+    with_tasks(|tasks| {
+        tasks.push(Task {
+            id,
+            name: String::from(name),
+            state: TaskState::Ready,
+            cr3,
+            entry,
+            caps: {
+                let mut v: Vec<Option<crate::caps::Cap>> =
+                    alloc::vec![None; crate::caps::CAP_TABLE_SIZE];
+                for (i, c) in caps.iter().enumerate().take(crate::caps::CAP_TABLE_SIZE) {
+                    v[i] = Some(*c);
+                }
+                v
+            },
+            parent,
+        });
+    });
+    kprintln!("[redoubt] spawned '{}' tid={}", name, id);
+    Ok(id)
 }
 
 /// read a static little endian x86-64 elf and copy its PT_LOAD
