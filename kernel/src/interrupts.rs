@@ -219,6 +219,42 @@ pub fn init() {
         idt.machine_check.set_handler_fn(machine_check_handler);
         idt.simd_floating_point.set_handler_fn(simd_fp_handler);
         idt.security_exception.set_handler_fn(security_handler);
+        // a fault in ring 3 just kills that task
+        // my own stubs fix up the frame (including error code
+        // exceptions) before going into the scheduler's fault path. kernel
+        // faults go the same way but halt after printing.
+        unsafe {
+            idt.divide_error
+                .set_handler_addr(x86_64::VirtAddr::new(crate::trap::fault_stub_addr(0)));
+            idt.breakpoint
+                .set_handler_addr(x86_64::VirtAddr::new(crate::trap::fault_stub_addr(3)));
+            idt.overflow
+                .set_handler_addr(x86_64::VirtAddr::new(crate::trap::fault_stub_addr(4)));
+            idt.bound_range_exceeded
+                .set_handler_addr(x86_64::VirtAddr::new(crate::trap::fault_stub_addr(5)));
+            idt.invalid_opcode
+                .set_handler_addr(x86_64::VirtAddr::new(crate::trap::fault_stub_addr(6)));
+            idt.device_not_available
+                .set_handler_addr(x86_64::VirtAddr::new(crate::trap::fault_stub_addr(7)));
+            idt.invalid_tss
+                .set_handler_addr(x86_64::VirtAddr::new(crate::trap::fault_stub_addr(10)));
+            idt.segment_not_present
+                .set_handler_addr(x86_64::VirtAddr::new(crate::trap::fault_stub_addr(11)));
+            idt.stack_segment_fault
+                .set_handler_addr(x86_64::VirtAddr::new(crate::trap::fault_stub_addr(12)));
+            idt.general_protection_fault
+                .set_handler_addr(x86_64::VirtAddr::new(crate::trap::fault_stub_addr(13)));
+            idt.page_fault
+                .set_handler_addr(x86_64::VirtAddr::new(crate::trap::fault_stub_addr(14)));
+            idt.x87_floating_point
+                .set_handler_addr(x86_64::VirtAddr::new(crate::trap::fault_stub_addr(16)));
+            idt.alignment_check
+                .set_handler_addr(x86_64::VirtAddr::new(crate::trap::fault_stub_addr(17)));
+            idt.simd_floating_point
+                .set_handler_addr(x86_64::VirtAddr::new(crate::trap::fault_stub_addr(19)));
+            idt.security_exception
+                .set_handler_addr(x86_64::VirtAddr::new(crate::trap::fault_stub_addr(21)));
+        }
         // timer + syscall go through my own asm stubs that build TrapFrames
         unsafe {
             idt[TIMER_IRQ].set_handler_addr(x86_64::VirtAddr::new(crate::trap::stub_addr_timer()));

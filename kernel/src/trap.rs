@@ -116,6 +116,41 @@ global_asm!(
 
 TRAP_STUB trap_stub_timer, {VECTOR_TIMER}
 TRAP_STUB trap_stub_syscall, {VECTOR_SYSCALL}
+
+// faults from user mode use a similar path. exceptions with an error code have
+// one extra word above the cpu frame, throw it away before building the
+// same TrapFrame. a user fault never goes back: handle_user_fault exits
+// that task and returns another task's frame. a kernel fault halts there.
+.macro FAULT_STUB name:req, vector:req, has_error:req
+.globl \\name
+\\name:
+.if \\has_error
+    add rsp, 8
+.endif
+    PUSHALL
+    mov rdi, rsp
+    movabs rsi, \\vector
+    call handle_user_fault
+    mov rsp, rax
+    POPALL
+    iretq
+.endm
+
+FAULT_STUB fault_stub_de, 0, 0
+FAULT_STUB fault_stub_bp, 3, 0
+FAULT_STUB fault_stub_of, 4, 0
+FAULT_STUB fault_stub_br, 5, 0
+FAULT_STUB fault_stub_ud, 6, 0
+FAULT_STUB fault_stub_nm, 7, 0
+FAULT_STUB fault_stub_ts, 10, 1
+FAULT_STUB fault_stub_np, 11, 1
+FAULT_STUB fault_stub_ss, 12, 1
+FAULT_STUB fault_stub_gp, 13, 1
+FAULT_STUB fault_stub_pf, 14, 1
+FAULT_STUB fault_stub_mf, 16, 0
+FAULT_STUB fault_stub_ac, 17, 1
+FAULT_STUB fault_stub_xm, 19, 0
+FAULT_STUB fault_stub_cp, 21, 1
 ",
     VECTOR_TIMER = const VECTOR_TIMER,
     VECTOR_SYSCALL = const VECTOR_SYSCALL,
@@ -125,6 +160,21 @@ extern "sysv64" {
     fn handle_trap(frame: *mut TrapFrame, vector: u64) -> *mut TrapFrame;
     fn trap_stub_timer();
     fn trap_stub_syscall();
+    fn fault_stub_de();
+    fn fault_stub_bp();
+    fn fault_stub_of();
+    fn fault_stub_br();
+    fn fault_stub_ud();
+    fn fault_stub_nm();
+    fn fault_stub_ts();
+    fn fault_stub_np();
+    fn fault_stub_ss();
+    fn fault_stub_gp();
+    fn fault_stub_pf();
+    fn fault_stub_mf();
+    fn fault_stub_ac();
+    fn fault_stub_xm();
+    fn fault_stub_cp();
 }
 
 /// address of the asm stubs, for setting up the idt with set_handler_addr
@@ -134,4 +184,27 @@ pub fn stub_addr_timer() -> u64 {
 
 pub fn stub_addr_syscall() -> u64 {
     trap_stub_syscall as *const () as usize as u64
+}
+
+/// address of the stub for faults that don't kill the kernel
+pub fn fault_stub_addr(vector: u8) -> u64 {
+    let f: unsafe extern "sysv64" fn() = match vector {
+        0 => fault_stub_de,
+        3 => fault_stub_bp,
+        4 => fault_stub_of,
+        5 => fault_stub_br,
+        6 => fault_stub_ud,
+        7 => fault_stub_nm,
+        10 => fault_stub_ts,
+        11 => fault_stub_np,
+        12 => fault_stub_ss,
+        13 => fault_stub_gp,
+        14 => fault_stub_pf,
+        16 => fault_stub_mf,
+        17 => fault_stub_ac,
+        19 => fault_stub_xm,
+        21 => fault_stub_cp,
+        _ => panic!("no fault stub for vector {vector}"),
+    };
+    f as *const () as usize as u64
 }
