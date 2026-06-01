@@ -122,6 +122,10 @@ pub fn translate(pml4_phys: PhysAddr, virt: VirtAddr) -> Option<PhysAddr> {
 /// kernel's own. kernel stacks get mapped into all of them.
 static ADDRESS_SPACES: spin::Mutex<Vec<PhysAddr>> = spin::Mutex::new(Vec::new());
 
+/// kernel stack allocations: (stack base VA, frames base PA, page count)
+/// gets mapped into every address space, now and later.
+static KSTACKS: spin::Mutex<Vec<(u64, PhysAddr, u64)>> = spin::Mutex::new(Vec::new());
+
 pub fn register_address_space(pml4: PhysAddr) {
     ADDRESS_SPACES.lock().push(pml4);
 }
@@ -134,6 +138,54 @@ pub fn activate_kernel_space() {
     };
     drop(spaces);
     unsafe { core::arch::asm!("mov cr3, {}", in(reg) kernel.as_u64(), options(nostack)) };
+}
+
+/// map a new kernel stack into every registered address space
+/// and remember it.
+pub fn register_kstack(stack_base: VirtAddr, frames_base: PhysAddr, pages: u64) -> Result<(), ()> {
+    let spaces = ADDRESS_SPACES.lock();
+    let flags = PageTableFlags::PRESENT | PageTableFlags::WRITABLE | PageTableFlags::NO_EXECUTE;
+    for i in 0..pages {
+        let va = VirtAddr::new(stack_base.as_u64() + i * 4096);
+        let pa = PhysAddr::new(frames_base.as_u64() + i * 4096);
+        for &pml4 in spaces.iter() {
+            if map_page_in(pml4, va, pa, flags).is_err() {
+                // no task owns this stack until it's registered. undo
+                // leaves we might have put in, then let the caller return
+                // the frames instead of turning low memory into a
+                // kernel panic.
+                for j in 0..=i {
+                    let undo_va = VirtAddr::new(stack_base.as_u64() + j * 4096);
+                    for &undo_pml4 in spaces.iter() {
+                        unmap_page_in(undo_pml4, undo_va);
+                    }
+                }
+                return Err(());
+            }
+        }
+    }
+    drop(spaces);
+    KSTACKS
+        .lock()
+        .push((stack_base.as_u64(), frames_base, pages));
+    Ok(())
+}
+
+/// unmap a kernel stack from every address space and forget about it. only
+/// call this once the owning task can't run on that stack anymore (see the
+/// reaper rules).
+pub fn unregister_kstack(stack_base: VirtAddr, pages: u64) {
+    let base = stack_base.as_u64();
+    {
+        let spaces = ADDRESS_SPACES.lock();
+        for i in 0..pages {
+            let va = VirtAddr::new(base + i * 4096);
+            for &pml4 in spaces.iter() {
+                unmap_page_in(pml4, va);
+            }
+        }
+    }
+    KSTACKS.lock().retain(|&(b, _, _)| b != base);
 }
 
 /// free every user page under pml4 slot 0 and the pml4 frame itself
@@ -169,6 +221,24 @@ pub fn destroy_address_space(pml4: PhysAddr) {
     ADDRESS_SPACES.lock().retain(|&p| p != pml4);
 }
 
+/// map every registered kernel stack into the new address space.
+/// call this before registering the new space itself
+fn replay_kstacks(pml4: PhysAddr) -> Result<(), ()> {
+    let kstacks = KSTACKS.lock();
+    let flags = PageTableFlags::PRESENT | PageTableFlags::WRITABLE | PageTableFlags::NO_EXECUTE;
+    for &(base, frames_base, pages) in kstacks.iter() {
+        for i in 0..pages {
+            map_page_in(
+                pml4,
+                VirtAddr::new(base + i * 4096),
+                PhysAddr::new(frames_base.as_u64() + i * 4096),
+                flags,
+            )?;
+        }
+    }
+    Ok(())
+}
+
 /// make a new address space: user range (pml4 slot 0, VAs < 512 GiB)
 /// empty, every other slot copied from the kernel's table. note: the
 /// bootloader maps our kernel at phys+2^40 => PML4 index 2, which is not
@@ -181,6 +251,9 @@ pub fn new_address_space() -> Option<PhysAddr> {
     for i in 1..512 {
         new_l4[i] = cur[i].clone();
     }
+    // kernel stacks are per task and get allocated after their owner's space
+    // exists. map all the other tasks' stacks in here too.
+    replay_kstacks(new_frame).ok()?;
     register_address_space(new_frame);
     Some(new_frame)
 }
