@@ -6,13 +6,23 @@ use x86_64::structures::paging::PageTableFlags;
 use x86_64::{PhysAddr, VirtAddr};
 
 use crate::frame;
+use crate::gdt;
 use crate::kprintln;
 use crate::paging;
+use crate::trap::TrapFrame;
+
+pub const KSTACK_PAGES: u64 = 8; // 32 KiB kernel stack per task
+const KSTACK_GUARD_PAGES: u64 = 1;
 
 /// where things go in user memory
 pub const USER_STACK_TOP: u64 = 0x0000_7f00_0000;
 pub const USER_STACK_BYTES: u64 = 64 * 1024;
 
+/// kernel stacks share one higher half region.
+const KSTACK_REGION_BASE: u64 = 0xFFFF_C000_0000_0000;
+const KSTACK_SLOT_BYTES: u64 = (KSTACK_PAGES + KSTACK_GUARD_PAGES) * 4096;
+
+static NEXT_KSTACK_SLOT: AtomicUsize = AtomicUsize::new(1);
 static NEXT_TID: AtomicUsize = AtomicUsize::new(1);
 
 /// whether `[start, start + len)` is completely in the user part of an
@@ -39,10 +49,16 @@ pub struct Task {
     pub name: String,
     pub state: TaskState,
     pub cr3: PhysAddr,
-    pub entry: u64,
+    pub kstack_top: VirtAddr,
+    /// saved kernel RSP while not running, points at the TrapFrame
+    pub saved_rsp: u64,
     pub caps: Vec<Option<crate::caps::Cap>>,
     /// parent task, if another task spawned it (None = the kernel did)
     pub parent: Option<usize>,
+    /// where kernel stacks are mapped: VA of the first page and the
+    /// physical frames behind it.
+    pub kstack_base_va: VirtAddr,
+    pub kstack_frames_base: PhysAddr,
 }
 
 static TASKS: spin::Mutex<Vec<Task>> = spin::Mutex::new(Vec::new());
@@ -50,6 +66,43 @@ static TASKS: spin::Mutex<Vec<Task>> = spin::Mutex::new(Vec::new());
 pub fn with_tasks<R>(f: impl FnOnce(&mut Vec<Task>) -> R) -> R {
     let mut t = TASKS.lock();
     f(&mut t)
+}
+
+fn alloc_kstack() -> Option<(VirtAddr, PhysAddr)> {
+    let slot = NEXT_KSTACK_SLOT.fetch_add(1, Ordering::Relaxed);
+    if slot >= 4096 {
+        return None;
+    }
+    kstack_slot(slot)
+}
+
+/// kernel stack slot 0 is for the idle loop: the stack the cpu
+/// uses whenever TSS.RSP0 cant point into a task's stack
+/// (see sched::park_idle). mapped everywhere like any other kernel stack, never
+/// freed.
+pub fn idle_stack_top() -> VirtAddr {
+    static IDLE: spin::Once<VirtAddr> = spin::Once::new();
+    *IDLE.call_once(|| {
+        let (top, _) = kstack_slot(0).expect("out of frames for idle kernel stack");
+        top
+    })
+}
+
+fn kstack_slot(slot: usize) -> Option<(VirtAddr, PhysAddr)> {
+    if slot >= 4096 {
+        return None;
+    }
+    let base = KSTACK_REGION_BASE + slot as u64 * KSTACK_SLOT_BYTES;
+    let stack_base = base + KSTACK_GUARD_PAGES * 4096;
+    let frames = frame::alloc_frames(KSTACK_PAGES)?;
+    // guard page stays unmapped, the stack itself goes into every live
+    // address space (the kernel keeps running on the old task's
+    // stack across a cr3 switch) and gets saved for future spaces.
+    if paging::register_kstack(VirtAddr::new(stack_base), frames, KSTACK_PAGES).is_err() {
+        frame::free_frames(frames, KSTACK_PAGES);
+        return None;
+    }
+    Some((VirtAddr::new(stack_base + KSTACK_PAGES * 4096), frames))
 }
 
 /// make an address space with the program and a stack in it
@@ -71,6 +124,19 @@ pub fn spawn_user(
         let va = VirtAddr::new(0x7f00_0000 - 0x10000 + i * 4096);
         paging::map_page_in(cr3, va, fr, flags)?;
     }
+    let Some((kstack_top, kstack_frames_base)) = alloc_kstack() else {
+        paging::destroy_address_space(cr3);
+        return Err(());
+    };
+
+    let sel = gdt::selectors();
+    let user_cs = (sel.user_code.0 | 3) as u64;
+    let user_ss = (sel.user_data.0 | 3) as u64;
+    let frame = TrapFrame::new_user(entry, 0x7f00_0000, user_cs, user_ss);
+
+    let frame_addr = kstack_top.as_u64() - core::mem::size_of::<TrapFrame>() as u64;
+    unsafe { (frame_addr as *mut TrapFrame).write(frame) };
+
     let id = NEXT_TID.fetch_add(1, Ordering::Relaxed);
     with_tasks(|tasks| {
         tasks.push(Task {
@@ -78,7 +144,8 @@ pub fn spawn_user(
             name: String::from(name),
             state: TaskState::Ready,
             cr3,
-            entry,
+            kstack_top,
+            saved_rsp: frame_addr,
             caps: {
                 let mut v: Vec<Option<crate::caps::Cap>> =
                     alloc::vec![None; crate::caps::CAP_TABLE_SIZE];
@@ -88,6 +155,8 @@ pub fn spawn_user(
                 v
             },
             parent,
+            kstack_base_va: VirtAddr::new(kstack_top.as_u64() - KSTACK_PAGES * 4096),
+            kstack_frames_base,
         });
     });
     kprintln!("[redoubt] spawned '{}' tid={}", name, id);

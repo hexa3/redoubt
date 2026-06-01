@@ -92,15 +92,17 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
     // ---- userspace ----------------------------------------------------------
     let tid = task::spawn_user(CONSOLE_ELF, "console", &[], None)
         .expect("embedded console ELF is invalid");
-    let (cr3, entry) = task::with_tasks(|ts| {
+    let (cr3, rsp, ktop) = task::with_tasks(|ts| {
         let t = ts.iter().find(|t| t.id == tid).unwrap();
-        (t.cr3, t.entry)
+        (t.cr3, t.saved_rsp, t.kstack_top)
     });
     // register the kernel's own address space first
     paging::register_address_space(x86_64::registers::control::Cr3::read().0.start_address());
+    // reserve the idle stack (slot 0) before any task exists
+    let _ = task::idle_stack_top();
 
     kprintln!("[redoubt] jumping to user mode");
-    sched::kickoff(cr3, entry)
+    sched::kickoff(cr3, rsp, ktop)
 }
 
 fn enable_write_protect_and_nxe() {
