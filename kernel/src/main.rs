@@ -96,15 +96,11 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
     // reserve the idle stack (slot 0) before any task exists
     let _ = task::idle_stack_top();
 
-    let tid = task::spawn_user(CONSOLE_ELF, "console", &[], None)
+    let _t_console = task::spawn_user(CONSOLE_ELF, "console", &[], None)
         .expect("embedded console ELF is invalid");
-    let (cr3, rsp, ktop) = task::with_tasks(|ts| {
-        let t = ts.iter().find(|t| t.id == tid).unwrap();
-        (t.cr3, t.saved_rsp, t.kstack_top)
-    });
 
-    kprintln!("[redoubt] jumping to user mode");
-    sched::kickoff(cr3, rsp, ktop)
+    kprintln!("[redoubt] entering scheduler");
+    sched::kickoff()
 }
 
 fn enable_write_protect_and_nxe() {

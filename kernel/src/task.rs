@@ -160,6 +160,7 @@ pub fn spawn_user(
         });
     });
     kprintln!("[redoubt] spawned '{}' tid={}", name, id);
+    crate::sched::make_ready(id, false);
     Ok(id)
 }
 

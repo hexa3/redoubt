@@ -131,6 +131,7 @@ pub fn register_address_space(pml4: PhysAddr) {
 }
 
 /// switch back to the kernel's own address space (registered first at boot)
+/// park_idle uses this.
 pub fn activate_kernel_space() {
     let spaces = ADDRESS_SPACES.lock();
     let Some(kernel) = spaces.first().copied() else {
