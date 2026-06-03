@@ -3,8 +3,8 @@
 //! - field math in five 51-bit limbs, curve math in extended
 //!   homogeneous coords (X:Y:Z:T) with the add-2008-hwcd-3
 //!   formulas for a = -1, same one does adding and doubling.
-//! - d and sqrt(-1) get computed at runtime from p instead of
-//!   copied by hand.
+//! - d, sqrt(-1) and the base point get computed at runtime
+//!   from p instead of copied by hand.
 
 #[derive(Clone, Copy)]
 struct Fe([u64; 5]);
@@ -334,4 +334,65 @@ impl Point {
         }
     }
 
+    fn compress(self) -> [u8; 32] {
+        let zinv = self.z.invert();
+        let x = self.x.mul(zinv);
+        let y = self.y.mul(zinv);
+        let mut out = y.to_bytes();
+        if x.is_negative() {
+            out[31] |= 0x80;
+        }
+        out
+    }
+}
+
+/// get a point back from its compressed form. None if it's not on the curve
+fn decompress(bytes: &[u8; 32]) -> Option<Point> {
+    let mut yb = *bytes;
+    let sign = yb[31] >> 7 == 1;
+    yb[31] &= 0x7f;
+    let y = Fe::from_bytes(&yb);
+
+    let yy = y.square();
+    let u = yy.sub(Fe::ONE);
+    let v = d_constant().mul(yy).add(Fe::ONE);
+    // rfc 8032: x = u*v^3 * (u*v^7)^((p-5)/8), times sqrt(-1)
+    // when the square check lands on -u instead of +u
+    let v3 = v.square().mul(v);
+    let v7 = v3.square().mul(v);
+    let exp = exp_shr(exp_p_minus(5), 3);
+    let mut x = u.mul(v3).mul(u.mul(v7).pow_bytes_exp(&exp));
+
+    let check = x.square().mul(v);
+    if !check.eq(u) {
+        if check.eq(u.neg()) {
+            x = x.mul(sqrt_m1());
+        } else {
+            return None;
+        }
+    }
+    if x.is_zero() && sign {
+        return None; // negative zero isn't a valid encoding
+    }
+    if x.is_negative() != sign {
+        x = x.conditional_negate(true);
+    }
+    Some(Point {
+        x,
+        y,
+        z: Fe::ONE,
+        t: x.mul(y),
+    })
+}
+
+/// the ed25519 base point: y = 4/5, x is the even root
+fn basepoint() -> Point {
+    static BASE: spin::Once<Point> = spin::Once::new();
+    *BASE.call_once(|| {
+        let five_inv = Fe::from_u64(5).invert();
+        let y = Fe::from_u64(4).mul(five_inv);
+        let mut b = [0u8; 32];
+        b.copy_from_slice(&y.to_bytes());
+        decompress(&b).expect("base point is on the curve")
+    })
 }
