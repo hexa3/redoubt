@@ -4,6 +4,10 @@ use core::arch::global_asm;
 ///
 /// has to match `trap_stub` below (lowest address first):
 /// gp registers pushed by my code, then the five the cpu pushes.
+/// traps from user mode always look like this. the idle loop also
+/// lets timer interrupts happen in ring 0, that path only looks at the
+/// register/rip/cs/rflags part and returns through the normal three word
+/// interrupt frame (see the asm stub below).
 #[repr(C)]
 #[derive(Debug, Clone, Copy)]
 pub struct TrapFrame {
@@ -102,6 +106,13 @@ global_asm!(
 // rdi = frame ptr (set here), rsi = vector number, call into rust,
 // rust returns the frame pointer to resume in rax (could belong to a
 // different task: scheduler swapped stacks under us)
+//
+// traps can come from ring 3 or ring 0 (the idle loop runs with interrupts
+// on). ring 3 traps push all five cpu words and can be switched away from.
+// ring 0 timer traps only push rip/cs/rflags, theyre handled right there
+// and have to return through exactly those three words. don't make up
+// rsp/ss here: iretq doesnt pop them when going back to the same privilege
+// level.
 .macro TRAP_STUB name:req, vector:req
 .globl \\name
 \\name:
