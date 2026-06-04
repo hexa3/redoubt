@@ -98,8 +98,6 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
 
     let _t_console = task::spawn_user(CONSOLE_ELF, "console", &[], None)
         .expect("embedded console ELF is invalid");
-    let _t_console2 = task::spawn_user(CONSOLE_ELF, "console2", &[], None)
-        .expect("embedded console ELF is invalid");
 
     kprintln!("[redoubt] entering scheduler");
     sched::kickoff()
