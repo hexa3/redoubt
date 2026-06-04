@@ -82,10 +82,36 @@ pub unsafe extern "sysv64" fn handle_trap(
         trap::VECTOR_TIMER => {
             unsafe { PICS.lock().notify_end_of_interrupt(interrupts::TIMER_IRQ) };
             interrupts::bump_tick();
-            frame_ptr
+            maybe_preempt(frame_ptr)
         }
         trap::VECTOR_SYSCALL => syscall::dispatch(frame_ptr),
         _ => frame_ptr,
+    }
+}
+
+fn maybe_preempt(frame_ptr: *mut TrapFrame) -> *mut TrapFrame {
+    let cur = current();
+    let next = pick_next(cur);
+    match (cur, next) {
+        // an irq (like keyboard input) can wake a task while the
+        // cpu is sitting in the idle loop. the next timer tick is the safe
+        // trap to leave the ring 0 idle frame and go back to that task.
+        (None, Some(next_id)) => unsafe { resume(next_id) as *mut TrapFrame },
+        (None, None) => frame_ptr,
+        (Some(_), None) => frame_ptr,
+        (Some(cur), Some(next_id)) => {
+            task::with_tasks(|ts| {
+                let t = ts
+                    .iter_mut()
+                    .find(|t| t.id == cur)
+                    .expect("current vanished");
+                debug_assert!(t.state == TaskState::Running);
+                t.saved_rsp = frame_ptr as u64;
+                t.state = TaskState::Ready;
+            });
+            make_ready(cur, false);
+            unsafe { resume(next_id) as *mut TrapFrame }
+        }
     }
 }
 
