@@ -10,9 +10,6 @@ fn main() -> ! {
     let mut text = alloc::vec::Vec::new();
     text.extend_from_slice(b"console: server up");
     text.push(b'\n');
-    for _ in 0..3 {
-        sys::debug_write(&text);
-        sys::yield_now();
-    }
+    sys::debug_write(&text);
     sys::exit(0);
 }
