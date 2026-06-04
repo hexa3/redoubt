@@ -41,6 +41,7 @@ pub fn dispatch(frame_ptr: *mut TrapFrame) -> *mut TrapFrame {
         frame.rdx
     );
     match frame.rax {
+        num::YIELD => return yield_task(tid, frame_ptr),
         num::DEBUG_WRITE => {
             // debug write: rdi = ptr, rsi = len
             let len = (frame.rsi as usize).min(512);
@@ -142,6 +143,28 @@ fn itoa_small(mut v: usize) -> alloc::string::String {
     }
     digits.reverse();
     alloc::string::String::from_utf8(digits).unwrap()
+}
+
+fn yield_task(tid: usize, frame_ptr: *mut TrapFrame) -> *mut TrapFrame {
+    // only queue ourselves if something else can run, otherwise keep Running
+    // without touching the ready queue (pushing anyway would add a
+    // duplicate on every yield).
+    let next = sched::pick_next(Some(tid));
+    let next = match next {
+        Some(n) => n,
+        None => return frame_ptr, // only task that can run: keep the cpu
+    };
+    task::with_tasks(|ts| {
+        let t = ts
+            .iter_mut()
+            .find(|t| t.id == tid)
+            .expect("current vanished");
+        debug_assert!(t.state == TaskState::Running);
+        t.saved_rsp = frame_ptr as u64;
+        t.state = TaskState::Ready;
+    });
+    sched::make_ready(tid, false);
+    unsafe { sched::resume(next) as *mut TrapFrame }
 }
 
 fn exit_task(tid: usize, code: u64) -> *mut TrapFrame {

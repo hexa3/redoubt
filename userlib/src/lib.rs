@@ -6,6 +6,7 @@ extern crate alloc;
 
 pub mod sys {
     // has to match kernel/src/syscall.rs num::*
+    pub const SYS_YIELD: u64 = 1;
     pub const SYS_EXIT: u64 = 2;
     pub const SYS_DEBUG_WRITE: u64 = 3;
 
@@ -92,6 +93,10 @@ pub mod sys {
             )
             .rax
         }
+    }
+
+    pub fn yield_now() {
+        unsafe { raw_full(SYS_YIELD, 0, 0, 0, 0, 0, 0) };
     }
 
     pub fn exit(code: u64) -> ! {
