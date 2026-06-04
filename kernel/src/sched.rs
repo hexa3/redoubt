@@ -1,5 +1,6 @@
 use alloc::collections::VecDeque;
 use core::arch::asm;
+use core::sync::atomic::{AtomicBool, Ordering};
 
 use x86_64::VirtAddr;
 
@@ -12,7 +13,12 @@ use crate::trap;
 use crate::trap::TrapFrame;
 
 static CURRENT: spin::Mutex<Option<usize>> = spin::Mutex::new(None);
+/// print the idle task table once at boot. printing it for every
+/// key would spam both the screen and the serial log.
 static READY: spin::Mutex<VecDeque<usize>> = spin::Mutex::new(VecDeque::new());
+/// print the idle task table once at boot. printing it for every
+/// key would spam both the screen and the serial log.
+static IDLE_REPORTED: AtomicBool = AtomicBool::new(false);
 
 pub fn current() -> Option<usize> {
     *CURRENT.lock()
@@ -48,7 +54,6 @@ pub fn set_tss_rsp0(top: VirtAddr) {
     }
 }
 
-/// called from the trap asm. returns the TrapFrame pointer to iretq through
 /// make `tid` the running task: address space, TSS.RSP0, saved frame
 /// returns the kernel RSP to continue from
 pub unsafe fn resume(tid: usize) -> u64 {
@@ -66,6 +71,8 @@ pub unsafe fn resume(tid: usize) -> u64 {
     rsp
 }
 
+/// called from the trap asm. returns the TrapFrame pointer to iretq through
+/// (could be a different task than the one that trapped)
 #[no_mangle]
 pub unsafe extern "sysv64" fn handle_trap(
     frame_ptr: *mut TrapFrame,
@@ -82,11 +89,33 @@ pub unsafe extern "sysv64" fn handle_trap(
     }
 }
 
-/// nothing to run
+/// park the current task forever (nothing else could run). keeps
+/// interrupts on. prints the task table once for debugging.
 pub fn park_idle() -> ! {
-    kprintln!("[redoubt] no runnable tasks; idle");
-    loop {
-        x86_64::instructions::hlt();
+    if !IDLE_REPORTED.swap(true, Ordering::Relaxed) {
+        let ticks = interrupts::ticks();
+        kprintln!("[redoubt] no runnable tasks; idle (uptime {ticks} ticks)");
+    }
+    core::sync::atomic::fence(core::sync::atomic::Ordering::SeqCst);
+    // get off the dying task's address space and its kernel stack before
+    // anything frees them: the caller might be a task that just exited and its
+    // stack the reaper frees on the next trap. switch CR3 to the kernel space,
+    // move RSP onto the idle stack, point RSP0 there too (for whenever it goes
+    // to ring 3 next), then turn on interrupts and sleep. park_idle never
+    // returns.
+    crate::paging::activate_kernel_space();
+    set_tss_rsp0(task::idle_stack_top());
+    let top = task::idle_stack_top().as_u64();
+    unsafe {
+        asm!(
+            "mov rsp, {top}",
+            "xor ebp, ebp",
+            "sti",
+            "2: hlt",
+            "jmp 2b",
+            top = in(reg) top,
+            options(noreturn)
+        );
     }
 }
 
