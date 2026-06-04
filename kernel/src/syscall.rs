@@ -1,6 +1,7 @@
 use crate::kprintln;
 use crate::paging;
-use crate::task;
+use crate::sched;
+use crate::task::{self, TaskState};
 use crate::trap::TrapFrame;
 
 pub mod num {
@@ -26,6 +27,12 @@ fn args_of(f: &TrapFrame) -> Args {
 
 pub fn dispatch(frame_ptr: *mut TrapFrame) -> *mut TrapFrame {
     let frame = unsafe { &mut *frame_ptr };
+    let tid = match sched::current() {
+        Some(t) => t,
+        None => {
+            return frame_ptr;
+        }
+    };
     kprintln!(
         "syscall {} args {:#x} {:#x} {:#x}",
         frame.rax,
@@ -46,12 +53,7 @@ pub fn dispatch(frame_ptr: *mut TrapFrame) -> *mut TrapFrame {
                 None => frame.rax = E_CAP_MISSING,
             }
         }
-        num::EXIT => {
-            kprintln!("[redoubt] task exited (code={:#x})", frame.rdi);
-            loop {
-                x86_64::instructions::hlt();
-            }
-        }
+        num::EXIT => return exit_task(tid, frame.rdi),
         other => {
             kprintln!("[redoubt] unknown syscall {other:#x}");
             frame.rax = u64::MAX;
@@ -140,4 +142,18 @@ fn itoa_small(mut v: usize) -> alloc::string::String {
     }
     digits.reverse();
     alloc::string::String::from_utf8(digits).unwrap()
+}
+
+fn exit_task(tid: usize, code: u64) -> *mut TrapFrame {
+    task::with_tasks(|ts| {
+        if let Some(t) = ts.iter_mut().find(|t| t.id == tid) {
+            t.state = TaskState::Zombie { code };
+        }
+    });
+    kprintln!("[redoubt] tid {tid} exited (code={code:#x})");
+    sched::set_current(None);
+    match sched::pick_next(None) {
+        Some(next) => unsafe { sched::resume(next) as *mut TrapFrame },
+        None => sched::park_idle(),
+    }
 }
