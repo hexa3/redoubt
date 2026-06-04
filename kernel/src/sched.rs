@@ -20,6 +20,8 @@ static READY: spin::Mutex<VecDeque<usize>> = spin::Mutex::new(VecDeque::new());
 /// key would spam both the screen and the serial log.
 static IDLE_REPORTED: AtomicBool = AtomicBool::new(false);
 
+const QUANTUM_TICKS: u64 = 20; // 200ms at 100Hz
+
 pub fn current() -> Option<usize> {
     *CURRENT.lock()
 }
@@ -90,6 +92,15 @@ pub unsafe extern "sysv64" fn handle_trap(
 }
 
 fn maybe_preempt(frame_ptr: *mut TrapFrame) -> *mut TrapFrame {
+    static SINCE_SWITCH: spin::Mutex<u64> = spin::Mutex::new(0);
+    let mut since = SINCE_SWITCH.lock();
+    *since += 1;
+    if *since < QUANTUM_TICKS {
+        return frame_ptr;
+    }
+    *since = 0;
+    drop(since);
+
     let cur = current();
     let next = pick_next(cur);
     match (cur, next) {
