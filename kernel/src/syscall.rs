@@ -8,6 +8,7 @@ pub mod num {
     pub const YIELD: u64 = 1;
     pub const EXIT: u64 = 2;
     pub const DEBUG_WRITE: u64 = 3;
+    pub const SLEEP: u64 = 15;
 }
 
 pub const E_OK: u64 = 0;
@@ -55,6 +56,7 @@ pub fn dispatch(frame_ptr: *mut TrapFrame) -> *mut TrapFrame {
             }
         }
         num::EXIT => return exit_task(tid, frame.rdi),
+        num::SLEEP => return sys_sleep(tid, frame_ptr, frame.rdi),
         other => {
             kprintln!("[redoubt] unknown syscall {other:#x}");
             frame.rax = u64::MAX;
@@ -176,6 +178,26 @@ fn exit_task(tid: usize, code: u64) -> *mut TrapFrame {
     kprintln!("[redoubt] tid {tid} exited (code={code:#x})");
     // can't free the kernel stack we're standing on, reaper does it later
     task::schedule_reap(tid);
+    sched::set_current(None);
+    match sched::pick_next(None) {
+        Some(next) => unsafe { sched::resume(next) as *mut TrapFrame },
+        None => sched::park_idle(),
+    }
+}
+
+/// SYS_SLEEP(ticks): wait until the pit ticks `ticks` times (at least 1)
+fn sys_sleep(tid: usize, frame_ptr: *mut TrapFrame, delta: u64) -> *mut TrapFrame {
+    if delta == 0 || delta > u32::MAX as u64 {
+        let f = unsafe { &mut *frame_ptr };
+        f.rax = E_BAD_ARG;
+        return frame_ptr;
+    }
+    let until = crate::interrupts::ticks().saturating_add(delta);
+    task::with_tasks(|ts| {
+        let t = ts.iter_mut().find(|t| t.id == tid).unwrap();
+        t.saved_rsp = frame_ptr as u64;
+        t.state = TaskState::BlockedSleep { until };
+    });
     sched::set_current(None);
     match sched::pick_next(None) {
         Some(next) => unsafe { sched::resume(next) as *mut TrapFrame },

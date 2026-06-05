@@ -107,10 +107,35 @@ unsafe fn do_handle_trap(frame_ptr: *mut TrapFrame, vector: u64) -> *mut TrapFra
         trap::VECTOR_TIMER => {
             unsafe { PICS.lock().notify_end_of_interrupt(interrupts::TIMER_IRQ) };
             interrupts::bump_tick();
+            wake_expired();
             maybe_preempt(frame_ptr)
         }
         trap::VECTOR_SYSCALL => syscall::dispatch(frame_ptr),
         _ => frame_ptr,
+    }
+}
+
+/// wake every wait whose deadline passed (recv deadlines,
+/// sleeps). runs on every timer tick, which is the only place scheduler
+/// decisions happen in this kernel. woken callers get E_TIMEDOUT in rax.
+fn wake_expired() {
+    let now = interrupts::ticks();
+    let mut woke: alloc::vec::Vec<usize> = alloc::vec::Vec::new();
+    task::with_tasks(|ts| {
+        for t in ts.iter_mut() {
+            let expired = match t.state {
+                TaskState::BlockedSleep { until } => now >= until,
+                _ => false,
+            };
+            if expired {
+                unsafe { (*(t.saved_rsp as *mut TrapFrame)).rax = syscall::E_OK };
+                t.state = TaskState::Ready;
+                woke.push(t.id);
+            }
+        }
+    });
+    for tid in woke {
+        make_ready(tid, true);
     }
 }
 

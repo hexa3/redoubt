@@ -38,6 +38,10 @@ pub fn user_range_valid(start: u64, len: usize) -> bool {
 pub enum TaskState {
     Ready,
     Running,
+    /// waiting in sys_sleep until the deadline tick
+    BlockedSleep {
+        until: u64,
+    },
     /// exited, still holding stuff until it's reaped (exit code can be read)
     Zombie {
         code: u64,
