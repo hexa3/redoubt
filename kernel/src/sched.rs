@@ -96,6 +96,13 @@ pub unsafe extern "sysv64" fn handle_trap(
     frame_ptr: *mut TrapFrame,
     vector: u64,
 ) -> *mut TrapFrame {
+    do_handle_trap(frame_ptr, vector)
+}
+
+unsafe fn do_handle_trap(frame_ptr: *mut TrapFrame, vector: u64) -> *mut TrapFrame {
+    // reap dead tasks first. we're running on a live task's kernel stack
+    // here.
+    task::drain_reaper();
     match vector {
         trap::VECTOR_TIMER => {
             unsafe { PICS.lock().notify_end_of_interrupt(interrupts::TIMER_IRQ) };

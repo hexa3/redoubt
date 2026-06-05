@@ -391,3 +391,71 @@ fn rd32(elf: &[u8], off: usize) -> u32 {
     b.copy_from_slice(&elf[off..off + 4]);
     u32::from_le_bytes(b)
 }
+
+// ------------------------------------------------------------------- reaper
+//
+// exiting doesn't free anything by itself: the dying task is still running on its
+// own kernel stack when it does the exit syscall, and its TrapFrame sits at
+// the top of that same stack. the task becomes Zombie{code} and its stuff
+// gets torn down either right away by a live task (sys_wait reaping a
+// zombie child), or later at the next trap (handle_trap -> drain_reaper),
+// which is always running on some other live task's stack.
+//
+// the idle stack makes sure that always holds, even
+// when the last task that can run exits: park_idle moves TSS.RSP0 off
+// the dying stack before turning interrupts on.
+
+struct PendingReap {
+    cr3: PhysAddr,
+    kstack_base_va: VirtAddr,
+    kstack_frames_base: PhysAddr,
+}
+
+static REAP_QUEUE: spin::Mutex<alloc::vec::Vec<PendingReap>> =
+    spin::Mutex::new(alloc::vec::Vec::new());
+
+/// free everything a task owns. has to run on a kernel stack that
+/// isn't the one that's dying.
+fn reclaim(p: PendingReap) {
+    // the private pml4 part owns every user page, including the user
+    // stack. `destroy_address_space` frees those frames as it walks the pages;
+    // freeing `user_stack_base` again here would break the free list.
+    paging::destroy_address_space(p.cr3);
+    paging::unregister_kstack(p.kstack_base_va, KSTACK_PAGES);
+    frame::free_frames(p.kstack_frames_base, KSTACK_PAGES);
+}
+
+/// save a zombie's resources, take it out of the task table, and leave
+/// its teardown until the next trap.
+///
+/// the caller has to already have taken anything anyone needs
+/// (the exit code was already given before this).
+pub fn schedule_reap(tid: usize) {
+    let snap = with_tasks(|ts| {
+        let pos = ts.iter().position(|t| t.id == tid)?;
+        debug_assert!(matches!(ts[pos].state, TaskState::Zombie { .. }));
+        let t = &ts[pos];
+        Some(PendingReap {
+            cr3: t.cr3,
+            kstack_base_va: t.kstack_base_va,
+            kstack_frames_base: t.kstack_frames_base,
+        })
+    });
+    let Some(snap) = snap else { return };
+    with_tasks(|ts| ts.retain(|t| t.id != tid));
+    REAP_QUEUE.lock().push(snap);
+}
+
+/// tear down every dead task in the queue. called at trap entry, where the cpu is
+/// definitely on a live task's kernel stack.
+pub fn drain_reaper() {
+    let mut q = REAP_QUEUE.lock();
+    if q.is_empty() {
+        return;
+    }
+    let drained: alloc::vec::Vec<PendingReap> = q.drain(..).collect();
+    drop(q);
+    for p in drained {
+        reclaim(p);
+    }
+}
