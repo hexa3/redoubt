@@ -9,6 +9,7 @@ pub mod sys {
     pub const SYS_YIELD: u64 = 1;
     pub const SYS_EXIT: u64 = 2;
     pub const SYS_DEBUG_WRITE: u64 = 3;
+    pub const SYS_SLEEP: u64 = 15;
 
     /// all the registers a syscall gives back (blocking calls get woken with
     /// reply data put in the argument registers).
@@ -104,6 +105,16 @@ pub mod sys {
         loop {
             core::hint::spin_loop();
         }
+    }
+}
+
+/// sleep for at least `ticks` timer ticks. wakes with E_OK
+pub fn sleep(ticks: u64) -> Result<(), u64> {
+    let r = unsafe { sys::raw_full(sys::SYS_SLEEP, ticks, 0, 0, 0, 0, 0) };
+    if r.rax == 0 {
+        Ok(())
+    } else {
+        Err(r.rax)
     }
 }
 
