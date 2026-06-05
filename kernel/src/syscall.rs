@@ -174,6 +174,18 @@ fn exit_task(tid: usize, code: u64) -> *mut TrapFrame {
         }
     });
     kprintln!("[redoubt] tid {tid} exited (code={code:#x})");
+    // free its memory
+    let info = task::with_tasks(|ts| {
+        ts.iter()
+            .find(|t| t.id == tid)
+            .map(|t| (t.cr3, t.kstack_base_va, t.kstack_frames_base))
+    });
+    if let Some((cr3, kbase, kframes)) = info {
+        paging::destroy_address_space(cr3);
+        paging::unregister_kstack(kbase, task::KSTACK_PAGES);
+        crate::frame::free_frames(kframes, task::KSTACK_PAGES);
+        task::with_tasks(|ts| ts.retain(|t| t.id != tid));
+    }
     sched::set_current(None);
     match sched::pick_next(None) {
         Some(next) => unsafe { sched::resume(next) as *mut TrapFrame },
