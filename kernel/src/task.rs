@@ -59,6 +59,16 @@ pub struct Task {
     /// physical frames behind it.
     pub kstack_base_va: VirtAddr,
     pub kstack_frames_base: PhysAddr,
+    /// user pages charged to this task (elf segments + user stack)
+    /// just for stats, the reaper frees frames by walking the address
+    /// space, not from this counter.
+    pub pages: u64,
+}
+
+impl Task {
+    pub fn free_cap_slot(&self) -> Option<usize> {
+        self.caps.iter().position(|c| c.is_none())
+    }
 }
 
 static TASKS: spin::Mutex<Vec<Task>> = spin::Mutex::new(Vec::new());
@@ -105,7 +115,13 @@ fn kstack_slot(slot: usize) -> Option<(VirtAddr, PhysAddr)> {
     Some((VirtAddr::new(stack_base + KSTACK_PAGES * 4096), frames))
 }
 
-/// make an address space with the program and a stack in it
+/// load an elf into a new address space and make a Ready task
+///
+/// `caps` go into the child's table in order, starting at
+/// slot 0. this is how caps get passed on at spawn.
+/// `parent` is who spawned it, for exit/reap (None = kernel)
+/// returns Err on a broken elf or out of memory. a bad elf
+/// should never panic the kernel.
 pub fn spawn_user(
     elf: &[u8],
     name: &str,
@@ -113,17 +129,59 @@ pub fn spawn_user(
     parent: Option<usize>,
 ) -> Result<usize, ()> {
     let cr3 = paging::new_address_space().ok_or(())?;
-    let (entry, _pages) = load_elf(cr3, elf)?;
-    // 64k stack right below 0x7f000000
-    for i in 0..16 {
-        let fr = frame::alloc_frames(1).ok_or(())?;
-        let flags = PageTableFlags::PRESENT
-            | PageTableFlags::WRITABLE
-            | PageTableFlags::NO_EXECUTE
-            | PageTableFlags::USER_ACCESSIBLE;
-        let va = VirtAddr::new(0x7f00_0000 - 0x10000 + i * 4096);
-        paging::map_page_in(cr3, va, fr, flags)?;
+    let (entry, elf_pages) = match load_elf(cr3, elf) {
+        Ok(res) => res,
+        Err(()) => {
+            // `load_elf` might have mapped frames already before finding a
+            // broken later segment. destroying the private part frees
+            // both those pages and its page tables.
+            paging::destroy_address_space(cr3);
+            return Err(());
+        }
+    };
+
+    let stack_frames = match frame::alloc_frames(USER_STACK_BYTES / 4096) {
+        Some(frames) => frames,
+        None => {
+            paging::destroy_address_space(cr3);
+            return Err(());
+        }
+    };
+    // a freed stack can be given to a different task by the frame
+    // allocator. clear it before mapping.
+    unsafe {
+        core::ptr::write_bytes(
+            paging::phys_to_virt(stack_frames).as_mut_ptr::<u8>(),
+            0,
+            USER_STACK_BYTES as usize,
+        )
+    };
+    let stack_base = USER_STACK_TOP - USER_STACK_BYTES;
+    let flags = PageTableFlags::PRESENT
+        | PageTableFlags::WRITABLE
+        | PageTableFlags::NO_EXECUTE
+        | PageTableFlags::USER_ACCESSIBLE;
+    let stack_pages = USER_STACK_BYTES / 4096;
+    for i in 0..stack_pages {
+        if paging::map_page_in(
+            cr3,
+            VirtAddr::new(stack_base + i * 4096),
+            PhysAddr::new(stack_frames.as_u64() + i * 4096),
+            flags,
+        )
+        .is_err()
+        {
+            // mappings earlier in this loop own the same contiguous frame
+            // range. take those pages out before giving the whole range back.
+            for mapped in 0..i {
+                paging::unmap_page_in(cr3, VirtAddr::new(stack_base + mapped * 4096));
+            }
+            frame::free_frames(stack_frames, stack_pages);
+            paging::destroy_address_space(cr3);
+            return Err(());
+        }
     }
+
     let Some((kstack_top, kstack_frames_base)) = alloc_kstack() else {
         paging::destroy_address_space(cr3);
         return Err(());
@@ -132,7 +190,7 @@ pub fn spawn_user(
     let sel = gdt::selectors();
     let user_cs = (sel.user_code.0 | 3) as u64;
     let user_ss = (sel.user_data.0 | 3) as u64;
-    let frame = TrapFrame::new_user(entry, 0x7f00_0000, user_cs, user_ss);
+    let frame = TrapFrame::new_user(entry, USER_STACK_TOP, user_cs, user_ss);
 
     let frame_addr = kstack_top.as_u64() - core::mem::size_of::<TrapFrame>() as u64;
     unsafe { (frame_addr as *mut TrapFrame).write(frame) };
@@ -157,6 +215,7 @@ pub fn spawn_user(
             parent,
             kstack_base_va: VirtAddr::new(kstack_top.as_u64() - KSTACK_PAGES * 4096),
             kstack_frames_base,
+            pages: elf_pages + stack_pages,
         });
     });
     kprintln!("[redoubt] spawned '{}' tid={}", name, id);
