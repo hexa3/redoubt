@@ -10,6 +10,7 @@ pub mod sys {
     pub const SYS_EXIT: u64 = 2;
     pub const SYS_DEBUG_WRITE: u64 = 3;
     pub const SYS_SLEEP: u64 = 15;
+    pub const SYS_SET_NAME: u64 = 12;
 
     /// all the registers a syscall gives back (blocking calls get woken with
     /// reply data put in the argument registers).
@@ -106,6 +107,23 @@ pub mod sys {
             core::hint::spin_loop();
         }
     }
+}
+
+/// Label this task
+pub fn set_name(name: &str) -> bool {
+    let b = name.as_bytes();
+    let r = unsafe {
+        sys::raw_full(
+            sys::SYS_SET_NAME,
+            b.as_ptr() as u64,
+            b.len() as u64,
+            0,
+            0,
+            0,
+            0,
+        )
+    };
+    r.rax == 0
 }
 
 /// sleep for at least `ticks` timer ticks. wakes with E_OK

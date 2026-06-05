@@ -9,6 +9,7 @@ pub mod num {
     pub const EXIT: u64 = 2;
     pub const DEBUG_WRITE: u64 = 3;
     pub const SLEEP: u64 = 15;
+    pub const SET_NAME: u64 = 12;
 }
 
 pub const E_OK: u64 = 0;
@@ -56,6 +57,7 @@ pub fn dispatch(frame_ptr: *mut TrapFrame) -> *mut TrapFrame {
             }
         }
         num::EXIT => return exit_task(tid, frame.rdi),
+        num::SET_NAME => sys_set_name(frame, tid, frame.rdi, frame.rsi as usize),
         num::SLEEP => return sys_sleep(tid, frame_ptr, frame.rdi),
         other => {
             kprintln!("[redoubt] unknown syscall {other:#x}");
@@ -183,6 +185,20 @@ fn exit_task(tid: usize, code: u64) -> *mut TrapFrame {
         Some(next) => unsafe { sched::resume(next) as *mut TrapFrame },
         None => sched::park_idle(),
     }
+}
+
+fn sys_set_name(frame: &mut TrapFrame, tid: usize, buf: u64, len: usize) {
+    let Some(bytes) = copy_from_user(current_cr3(), buf, len) else {
+        frame.rax = E_BAD_ARG;
+        return;
+    };
+    let name = core::str::from_utf8(&bytes).unwrap_or("");
+    task::with_tasks(|ts| {
+        if let Some(t) = ts.iter_mut().find(|t| t.id == tid) {
+            t.set_name(name);
+        }
+    });
+    frame.rax = E_OK;
 }
 
 /// SYS_SLEEP(ticks): wait until the pit ticks `ticks` times (at least 1)

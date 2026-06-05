@@ -70,6 +70,10 @@ pub struct Task {
 }
 
 impl Task {
+    pub fn set_name(&mut self, name: &str) {
+        self.name = String::from(name);
+    }
+
     pub fn free_cap_slot(&self) -> Option<usize> {
         self.caps.iter().position(|c| c.is_none())
     }
