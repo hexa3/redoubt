@@ -39,9 +39,25 @@ pub fn make_ready(tid: usize, front: bool) {
     }
 }
 
-/// next task to run (round robin)
-pub fn pick_next(_exclude: Option<usize>) -> Option<usize> {
-    READY.lock().pop_front()
+/// pick the next Ready task (round robin). doesn't switch anything yet
+pub fn pick_next(exclude: Option<usize>) -> Option<usize> {
+    let mut q = READY.lock();
+    // skip zombies / blocked ones that ended up here, just in case
+    let mut skipped: VecDeque<usize> = VecDeque::new();
+    while let Some(tid) = q.pop_front() {
+        let ok = task::with_tasks(|ts| {
+            ts.iter()
+                .any(|t| t.id == tid && t.state == TaskState::Ready)
+        });
+        if Some(tid) != exclude && ok {
+            for s in skipped.drain(..) {
+                q.push_back(s);
+            }
+            return Some(tid);
+        }
+        skipped.push_back(tid);
+    }
+    None
 }
 
 fn load_cr3(cr3: x86_64::PhysAddr) {
