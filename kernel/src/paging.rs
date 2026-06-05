@@ -189,30 +189,47 @@ pub fn unregister_kstack(stack_base: VirtAddr, pages: u64) {
     KSTACKS.lock().retain(|&(b, _, _)| b != base);
 }
 
-/// free every user page under pml4 slot 0 and the pml4 frame itself
+/// free every page under pml4 slot 0 (the user part): leaf
+/// frames, all the middle table pages, and the pml4 frame itself.
+/// the shared higher half (slots 1..511) is left alone.
+///
+/// can't be the active address space unless you only touch it through
+/// the physmap (that's how i always touch it anyway).
 fn free_user_subtree(pml4: PhysAddr) {
-    fn walk(table_phys: PhysAddr, level: u32) {
+    /// walk a private subtree. `level` counts table levels under the
+    /// pml4 (3 = pdpt ... 1 = pt), leaf entries are at level 1.
+    fn walk(table_phys: PhysAddr, level: u32, guard: u32) {
+        if guard == 0 {
+            return; // just in case, can't happen with how i build them
+        }
         let table = unsafe { &mut *(phys_to_virt(table_phys).as_mut_ptr::<PageTable>()) };
         for entry in table.iter_mut() {
             if entry.is_unused() {
                 continue;
             }
-            if level > 1 {
-                walk(entry.addr(), level - 1);
-                // todo free the table page too?
-            } else {
-                frame::free_frames(entry.addr(), 1);
+            let flags = entry.flags();
+            if !flags.contains(PageTableFlags::HUGE_PAGE) && level > 1 {
+                let child = entry.addr();
+                walk(child, level - 1, guard - 1);
             }
+            // every frame under us is ours: leaves are user pages, this
+            // level's tables came from next_table_mut
+            frame::free_frames(entry.addr(), 1);
             entry.set_unused();
         }
     }
-    let table = unsafe { &mut *(phys_to_virt(pml4).as_mut_ptr::<PageTable>()) };
-    let e = &mut table[0];
-    if !e.is_unused() {
-        walk(e.addr(), 3);
-        e.set_unused();
+    // slot 0 only: levels pml4->pdpt->pd->pt = level 4..1, start from level 4
+    fn walk_root(pml4: PhysAddr) {
+        let table = unsafe { &mut *(phys_to_virt(pml4).as_mut_ptr::<PageTable>()) };
+        let e = &mut table[0];
+        if !e.is_unused() {
+            walk(e.addr(), 3, 8);
+            frame::free_frames(e.addr(), 1); // pdpt
+            e.set_unused();
+        }
+        frame::free_frames(pml4, 1); // the pml4 itself
     }
-    frame::free_frames(pml4, 1);
+    walk_root(pml4);
 }
 
 /// tear down a dead task's address space: free its user frames and tables, and
