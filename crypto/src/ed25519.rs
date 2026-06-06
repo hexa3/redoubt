@@ -396,3 +396,52 @@ fn basepoint() -> Point {
         decompress(&b).expect("base point is on the curve")
     })
 }
+
+/// keep the base point around during scalar mult (spin::Once
+/// lookup on every double-and-add step was the slowest part).
+fn scalar_mul_base(scalar_le: &[u8; 32]) -> Point {
+    let base = basepoint();
+    let mut acc = Point::identity();
+    let mut started = false;
+    for byte_idx in (0..32).rev() {
+        let byte = scalar_le[byte_idx];
+        for bit in (0..8).rev() {
+            if !started {
+                if (byte >> bit) & 1 == 0 {
+                    continue; // skip leading zeros (identity stays identity)
+                }
+                started = true;
+                acc = base; // first set bit: acc has to be B, not B+identity
+                continue;
+            }
+            acc = acc.add(acc);
+            if (byte >> bit) & 1 == 1 {
+                acc = acc.add(base);
+            }
+        }
+    }
+    acc
+}
+
+fn scalar_mul_point(scalar_le: &[u8; 32], p: Point) -> Point {
+    let mut acc = Point::identity();
+    let mut started = false;
+    for byte_idx in (0..32).rev() {
+        let byte = scalar_le[byte_idx];
+        for bit in (0..8).rev() {
+            if !started {
+                if (byte >> bit) & 1 == 0 {
+                    continue;
+                }
+                started = true;
+                acc = p;
+                continue;
+            }
+            acc = acc.add(acc);
+            if (byte >> bit) & 1 == 1 {
+                acc = acc.add(p);
+            }
+        }
+    }
+    acc
+}
