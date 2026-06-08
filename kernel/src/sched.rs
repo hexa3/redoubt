@@ -1,3 +1,10 @@
+//! round robin scheduler, preempts on the timer when going back to user mode.
+//!
+//! the kernel runs with interrupts off, scheduling only happens
+//! in trap context (syscall entry, timer tick while a user task
+//! was running). every task that's not running keeps its whole TrapFrame at the top
+//! of its kernel stack. switching = swap CR3 + TSS.RSP0 + RSP.
+
 use alloc::collections::VecDeque;
 use core::arch::asm;
 use core::sync::atomic::{AtomicBool, Ordering};
