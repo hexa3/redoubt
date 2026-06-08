@@ -11,6 +11,7 @@ pub mod sys {
     pub const SYS_DEBUG_WRITE: u64 = 3;
     pub const SYS_SLEEP: u64 = 15;
     pub const SYS_SET_NAME: u64 = 12;
+    pub const SYS_TICKS: u64 = 11;
 
     /// all the registers a syscall gives back (blocking calls get woken with
     /// reply data put in the argument registers).
@@ -107,6 +108,11 @@ pub mod sys {
             core::hint::spin_loop();
         }
     }
+}
+
+/// system tick count (100 Hz), only goes up
+pub fn ticks() -> u64 {
+    unsafe { sys::raw_full(sys::SYS_TICKS, 0, 0, 0, 0, 0, 0).rax }
 }
 
 /// name this task (the kernel cuts it to 16 printable chars)
