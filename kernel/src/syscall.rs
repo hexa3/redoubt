@@ -10,6 +10,7 @@ pub mod num {
     pub const DEBUG_WRITE: u64 = 3;
     pub const SLEEP: u64 = 15;
     pub const SET_NAME: u64 = 12;
+    pub const TICKS: u64 = 11;
 }
 
 pub const E_OK: u64 = 0;
@@ -57,6 +58,7 @@ pub fn dispatch(frame_ptr: *mut TrapFrame) -> *mut TrapFrame {
             }
         }
         num::EXIT => return exit_task(tid, frame.rdi),
+        num::TICKS => frame.rax = crate::interrupts::ticks(),
         num::SET_NAME => sys_set_name(frame, tid, frame.rdi, frame.rsi as usize),
         num::SLEEP => return sys_sleep(tid, frame_ptr, frame.rdi),
         other => {
