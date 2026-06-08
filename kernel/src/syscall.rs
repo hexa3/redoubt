@@ -67,13 +67,15 @@ pub unsafe extern "sysv64" fn handle_user_fault(
             x86_64::instructions::hlt();
         }
     }
-    kprintln!(
-        "[redoubt] user task faulted: exception #{vector} at {:#x}; terminating",
-        frame.rip
-    );
-    loop {
-        x86_64::instructions::hlt();
-    }
+    let Some(tid) = sched::current() else {
+        kprintln!("[redoubt] FATAL user exception #{vector} without current task");
+        loop {
+            x86_64::instructions::hlt();
+        }
+    };
+    kprintln!("[redoubt] tid {tid} faulted; terminating");
+    // keep fault exits different from normal exit codes
+    exit_task(tid, 0x100 + vector)
 }
 
 // ------------------------------------------------------------------ helpers
