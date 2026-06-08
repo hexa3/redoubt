@@ -70,12 +70,18 @@ pub struct Task {
 }
 
 impl Task {
-    pub fn set_name(&mut self, name: &str) {
-        self.name = String::from(name);
-    }
-
     pub fn free_cap_slot(&self) -> Option<usize> {
         self.caps.iter().position(|c| c.is_none())
+    }
+
+    /// change the task's name (SYS_SET_NAME).
+    pub fn set_name(&mut self, name: &str) {
+        self.name.clear();
+        for b in name.bytes().take(16) {
+            if b.is_ascii_graphic() || b == b' ' {
+                self.name.push(b as char);
+            }
+        }
     }
 }
 

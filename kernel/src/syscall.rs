@@ -187,7 +187,10 @@ fn exit_task(tid: usize, code: u64) -> *mut TrapFrame {
     }
 }
 
+/// SYS_SET_NAME(buf, len): give this task a name (limited, cleaned up).
 fn sys_set_name(frame: &mut TrapFrame, tid: usize, buf: u64, len: usize) {
+    const MAX_NAME: usize = 16;
+    let len = len.min(MAX_NAME);
     let Some(bytes) = copy_from_user(current_cr3(), buf, len) else {
         frame.rax = E_BAD_ARG;
         return;
