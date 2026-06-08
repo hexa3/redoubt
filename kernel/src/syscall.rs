@@ -38,18 +38,7 @@ pub fn dispatch(frame_ptr: *mut TrapFrame) -> *mut TrapFrame {
     };
     match frame.rax {
         num::YIELD => return yield_task(tid, frame_ptr),
-        num::DEBUG_WRITE => {
-            // debug write: rdi = ptr, rsi = len
-            let len = (frame.rsi as usize).min(512);
-            match copy_from_user(current_cr3(), frame.rdi, len) {
-                Some(bytes) => {
-                    let text = core::str::from_utf8(&bytes).unwrap_or("<binary>\n");
-                    kprint_raw(text);
-                    frame.rax = E_OK;
-                }
-                None => frame.rax = E_CAP_MISSING,
-            }
-        }
+        num::DEBUG_WRITE => sys_debug_write(frame, tid, frame.rdi, frame.rsi, frame.rdx),
         num::EXIT => return exit_task(tid, frame.rdi),
         num::TICKS => frame.rax = crate::interrupts::ticks(),
         num::SET_NAME => sys_set_name(frame, tid, frame.rdi, frame.rsi as usize),
@@ -129,6 +118,32 @@ fn copy_to_user(cr3: x86_64::PhysAddr, dst: u64, src: &[u8]) -> bool {
         unsafe { (paging::phys_to_virt(pa).as_u64() as *mut u8).write(*b) };
     }
     true
+}
+
+/// SYS_DEBUG_WRITE(buf, len, raw): print bytes to the kernel console
+/// output gets a "[tid N] " prefix by default, raw=1 turns off the
+/// prefix for interactive stuff (the console speaking for a
+/// human typing).
+fn sys_debug_write(frame: &mut TrapFrame, tid: usize, buf: u64, len: u64, raw: u64) {
+    let len = (len as usize).min(512);
+    match copy_from_user(current_cr3(), buf, len) {
+        Some(bytes) => {
+            if raw == 0 {
+                kprint_raw("[tid ");
+                kprint_raw(&itoa_small(tid));
+                kprint_raw("] ");
+            }
+            let text = core::str::from_utf8(&bytes).unwrap_or("<binary>\n");
+            kprint_raw(text);
+            if !text.ends_with('\n') && raw == 0 {
+                kprint_raw("\n");
+            }
+            frame.rax = E_OK;
+        }
+        None => {
+            frame.rax = E_CAP_MISSING;
+        }
+    }
 }
 
 fn itoa_small(mut v: usize) -> alloc::string::String {
