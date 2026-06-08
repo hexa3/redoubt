@@ -36,13 +36,6 @@ pub fn dispatch(frame_ptr: *mut TrapFrame) -> *mut TrapFrame {
             return frame_ptr;
         }
     };
-    kprintln!(
-        "syscall {} args {:#x} {:#x} {:#x}",
-        frame.rax,
-        frame.rdi,
-        frame.rsi,
-        frame.rdx
-    );
     match frame.rax {
         num::YIELD => return yield_task(tid, frame_ptr),
         num::DEBUG_WRITE => {
