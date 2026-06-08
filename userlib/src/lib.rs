@@ -109,7 +109,7 @@ pub mod sys {
     }
 }
 
-/// Label this task
+/// name this task (the kernel cuts it to 16 printable chars)
 pub fn set_name(name: &str) -> bool {
     let b = name.as_bytes();
     let r = unsafe {
