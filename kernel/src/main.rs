@@ -76,7 +76,7 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
     kprintln!("[redoubt] init: heap");
     heap::init();
     kprintln!(
-        "[redoubt] kernel heap up (2 MiB @ {:#x})",
+        "[redoubt] kernel heap up (8 MiB @ {:#x})",
         crate::heap::HEAP_BASE
     );
 
