@@ -1,3 +1,6 @@
+use alloc::collections::VecDeque;
+
+use crate::caps::{self, Cap};
 use crate::kprintln;
 use crate::paging;
 use crate::sched;
@@ -26,6 +29,32 @@ pub const E_NO_REPLY_WAITING: u64 = 4;
 pub const E_BAD_ARG: u64 = 5;
 
 pub const E_NO_CHILDREN: u64 = 6;
+
+/// one ipc endpoint: synchronous handoff with one reply slot
+pub struct Endpoint {
+    /// callers waiting for a receiver, in order
+    pub pending_callers: VecDeque<(usize, [u64; 6])>,
+    /// the call this server gets to answer next
+    pub active_caller: Option<usize>,
+    /// the receiver that's working on `active_caller`. keeping track of this
+    /// means a task exiting turns a call that would wait forever into an error.
+    pub active_server: Option<usize>,
+}
+
+pub static ENDPOINTS: spin::Mutex<alloc::vec::Vec<Endpoint>> =
+    spin::Mutex::new(alloc::vec::Vec::new());
+
+pub fn create_endpoint(name: &'static str) -> u64 {
+    let mut eps = ENDPOINTS.lock();
+    eps.push(Endpoint {
+        pending_callers: VecDeque::new(),
+        active_caller: None,
+        active_server: None,
+    });
+    let id = (eps.len() - 1) as u64;
+    kprintln!("[redoubt] endpoint '{name}' = #{id}");
+    id
+}
 
 /// syscall abi (int 0x80): number in rax, args in rdi,rsi,rdx,r10,r8,r9,
 /// result in rax

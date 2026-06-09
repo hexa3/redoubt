@@ -97,6 +97,8 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
     // reserve the idle stack (slot 0) before any task exists
     let _ = task::idle_stack_top();
 
+    let console_ep = syscall::create_endpoint("console");
+
     let _t_console = task::spawn_user(CONSOLE_ELF, "console", &[], None)
         .expect("embedded console ELF is invalid");
     let _t_hello = task::spawn_user(HELLO_ELF, "hello", &[], None)
