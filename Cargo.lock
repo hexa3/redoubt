@@ -275,6 +275,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "redoubt-hello"
+version = "0.1.0"
+dependencies = [
+ "redoubt-userlib",
+]
+
+[[package]]
 name = "redoubt-kernel"
 version = "0.1.0"
 dependencies = [
@@ -282,6 +289,7 @@ dependencies = [
  "linked_list_allocator",
  "pic8259",
  "redoubt-console",
+ "redoubt-hello",
  "spin",
  "x86_64",
 ]
