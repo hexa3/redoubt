@@ -120,36 +120,6 @@ fn current_cr3() -> x86_64::PhysAddr {
     x86_64::registers::control::Cr3::read().0.start_address()
 }
 
-// ------------------------------------------------------------------- ipc
-// first try: one global mailbox
-
-static MAILBOX: spin::Mutex<Option<(usize, [u64; 5])>> = spin::Mutex::new(None);
-
-fn sys_send(frame: &mut TrapFrame, tid: usize, a: [u64; 6]) {
-    let mut mb = MAILBOX.lock();
-    if mb.is_some() {
-        frame.rax = 9; // full, try again
-        return;
-    }
-    *mb = Some((tid, [a[0], a[1], a[2], a[3], a[4]]));
-    frame.rax = E_OK;
-}
-
-fn sys_recv(frame: &mut TrapFrame) {
-    match MAILBOX.lock().take() {
-        Some((from, m)) => {
-            frame.rax = E_OK;
-            frame.rdi = from as u64;
-            frame.rsi = m[0];
-            frame.rdx = m[1];
-            frame.r10 = m[2];
-            frame.r8 = m[3];
-            frame.r9 = m[4];
-        }
-        None => frame.rax = 9, // nothing there
-    }
-}
-
 fn kprint_raw(s: &str) {
     crate::console::write_str(s);
 }
@@ -262,6 +232,67 @@ fn exit_task(tid: usize, code: u64) -> *mut TrapFrame {
     match sched::pick_next(None) {
         Some(next) => unsafe { sched::resume(next) as *mut TrapFrame },
         None => sched::park_idle(),
+    }
+}
+
+// ------------------------------------------------------------------- ipc
+
+/// check that `slot` has an Endpoint cap with `need` rights
+fn get_endpoint_cap(tid: usize, slot: u64, need: u64) -> Result<u64, u64> {
+    let ep = task::with_tasks(|ts| {
+        let t = ts.iter_mut().find(|t| t.id == tid)?;
+        match t.caps.get(slot as usize) {
+            Some(Some(Cap::Endpoint { endpoint, rights })) if rights & need == need => {
+                Some(*endpoint)
+            }
+            Some(Some(Cap::Endpoint { .. })) => None, // wrong rights, figure out which below
+            Some(None) | None => None,
+            _ => None,
+        }
+    });
+    // second pass tells missing apart from denied
+    let state = task::with_tasks(|ts| {
+        let t = ts.iter_mut().find(|t| t.id == tid)?;
+        match t.caps.get(slot as usize) {
+            None | Some(None) => Some(E_CAP_MISSING),
+            Some(Some(Cap::Endpoint { rights, .. })) if rights & need != need => Some(E_CAP_DENIED),
+            _ => None,
+        }
+    });
+    match (state, ep) {
+        (Some(err), _) => Err(err),
+        (None, Some(ep)) => Ok(ep),
+        (None, None) => Err(E_CAP_DENIED),
+    }
+}
+
+// ------------------------------------------------------------------- ipc
+// first try: one global mailbox
+
+static MAILBOX: spin::Mutex<Option<(usize, [u64; 5])>> = spin::Mutex::new(None);
+
+fn sys_send(frame: &mut TrapFrame, tid: usize, a: [u64; 6]) {
+    let mut mb = MAILBOX.lock();
+    if mb.is_some() {
+        frame.rax = 9; // full, try again
+        return;
+    }
+    *mb = Some((tid, [a[0], a[1], a[2], a[3], a[4]]));
+    frame.rax = E_OK;
+}
+
+fn sys_recv(frame: &mut TrapFrame) {
+    match MAILBOX.lock().take() {
+        Some((from, m)) => {
+            frame.rax = E_OK;
+            frame.rdi = from as u64;
+            frame.rsi = m[0];
+            frame.rdx = m[1];
+            frame.r10 = m[2];
+            frame.r8 = m[3];
+            frame.r9 = m[4];
+        }
+        None => frame.rax = 9, // nothing there
     }
 }
 

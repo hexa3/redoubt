@@ -99,10 +99,27 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
 
     let console_ep = syscall::create_endpoint("console");
 
-    let _t_console = task::spawn_user(CONSOLE_ELF, "console", &[], None)
-        .expect("embedded console ELF is invalid");
-    let _t_hello = task::spawn_user(HELLO_ELF, "hello", &[], None)
-        .expect("embedded hello ELF is invalid");
+    use caps::{Cap, R_GRANT, R_READ, R_WRITE};
+    let _t_console = task::spawn_user(
+        CONSOLE_ELF,
+        "console",
+        &[Cap::Endpoint {
+            endpoint: console_ep,
+            rights: R_READ | R_WRITE | R_GRANT,
+        }],
+        None,
+    )
+    .expect("embedded console ELF is invalid");
+    let _t_hello = task::spawn_user(
+        HELLO_ELF,
+        "hello",
+        &[Cap::Endpoint {
+            endpoint: console_ep,
+            rights: R_WRITE,
+        }],
+        None,
+    )
+    .expect("embedded hello ELF is invalid");
 
     kprintln!("[redoubt] entering scheduler");
     sched::kickoff()
