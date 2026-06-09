@@ -12,6 +12,8 @@ pub mod sys {
     pub const SYS_SLEEP: u64 = 15;
     pub const SYS_SET_NAME: u64 = 12;
     pub const SYS_TICKS: u64 = 11;
+    pub const SYS_SEND: u64 = 19;
+    pub const SYS_RECV: u64 = 20;
 
     /// all the registers a syscall gives back (blocking calls get woken with
     /// reply data put in the argument registers).
@@ -107,6 +109,49 @@ pub mod sys {
         loop {
             core::hint::spin_loop();
         }
+    }
+}
+
+/// ipc message encoding: 5 message words carry up to 40 bytes little endian,
+/// NUL padded. both sides of every protocol use this layout.
+pub mod msg {
+    pub fn pack(bytes: &[u8]) -> [u64; 5] {
+        let mut out = [0u64; 5];
+        for (i, chunk) in bytes.chunks(8).take(5).enumerate() {
+            let mut w = [0u8; 8];
+            w[..chunk.len()].copy_from_slice(chunk);
+            out[i] = u64::from_le_bytes(w);
+        }
+        out
+    }
+
+    /// unpack into bytes, cut at the first NUL
+    pub fn unpack(words: &[u64; 5]) -> alloc::vec::Vec<u8> {
+        let mut out = alloc::vec::Vec::with_capacity(40);
+        for &w in words {
+            let b = w.to_le_bytes();
+            let end = b.iter().position(|&c| c == 0).unwrap_or(8);
+            out.extend_from_slice(&b[..end]);
+            if end < 8 {
+                break;
+            }
+        }
+        out
+    }
+}
+
+/// put a message in the mailbox
+pub fn send(w: [u64; 5]) {
+    unsafe { sys::raw_full(sys::SYS_SEND, w[0], w[1], w[2], w[3], w[4], 0) };
+}
+
+/// take a message out of the mailbox if there is one
+pub fn recv() -> Option<(u64, [u64; 5])> {
+    let r = unsafe { sys::raw_full(sys::SYS_RECV, 0, 0, 0, 0, 0, 0) };
+    if r.rax == 0 {
+        Some((r.a0, [r.a1, r.a2, r.a3, r.a4, r.a5]))
+    } else {
+        None
     }
 }
 
