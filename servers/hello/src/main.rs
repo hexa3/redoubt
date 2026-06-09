@@ -12,7 +12,7 @@ fn main() -> ! {
         text.extend_from_slice(b"hello from task #");
         push_num(&mut text, i);
         text.push(b'\n');
-        sys::debug_write(&text);
+        redoubt_userlib::send(redoubt_userlib::msg::pack(&text));
     }
     sys::exit(7);
 }

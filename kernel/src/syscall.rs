@@ -11,6 +11,8 @@ pub mod num {
     pub const SLEEP: u64 = 15;
     pub const SET_NAME: u64 = 12;
     pub const TICKS: u64 = 11;
+    pub const SEND: u64 = 19;
+    pub const RECV: u64 = 20;
 }
 
 pub const E_OK: u64 = 0;
@@ -48,6 +50,8 @@ pub fn dispatch(frame_ptr: *mut TrapFrame) -> *mut TrapFrame {
         num::TICKS => frame.rax = crate::interrupts::ticks(),
         num::SET_NAME => sys_set_name(frame, tid, frame.rdi, frame.rsi as usize),
         num::SLEEP => return sys_sleep(tid, frame_ptr, frame.rdi),
+        num::SEND => sys_send(frame, tid, [frame.rdi, frame.rsi, frame.rdx, frame.r10, frame.r8, frame.r9]),
+        num::RECV => sys_recv(frame),
         other => {
             kprintln!("[redoubt] unknown syscall {other:#x}");
             frame.rax = u64::MAX;
@@ -85,6 +89,31 @@ pub unsafe extern "sysv64" fn handle_user_fault(
 
 fn current_cr3() -> x86_64::PhysAddr {
     x86_64::registers::control::Cr3::read().0.start_address()
+}
+
+// ------------------------------------------------------------------- ipc
+// first try: one global mailbox
+
+static MAILBOX: spin::Mutex<Option<(usize, [u64; 5])>> = spin::Mutex::new(None);
+
+fn sys_send(frame: &mut TrapFrame, tid: usize, a: [u64; 6]) {
+    *MAILBOX.lock() = Some((tid, [a[0], a[1], a[2], a[3], a[4]]));
+    frame.rax = E_OK;
+}
+
+fn sys_recv(frame: &mut TrapFrame) {
+    match MAILBOX.lock().take() {
+        Some((from, m)) => {
+            frame.rax = E_OK;
+            frame.rdi = from as u64;
+            frame.rsi = m[0];
+            frame.rdx = m[1];
+            frame.r10 = m[2];
+            frame.r8 = m[3];
+            frame.r9 = m[4];
+        }
+        None => frame.rax = 9, // nothing there
+    }
 }
 
 fn kprint_raw(s: &str) {
