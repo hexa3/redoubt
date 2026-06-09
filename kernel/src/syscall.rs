@@ -14,10 +14,15 @@ pub mod num {
 }
 
 pub const E_OK: u64 = 0;
+
 pub const E_CAP_MISSING: u64 = 1;
+
 pub const E_CAP_DENIED: u64 = 2;
+
 pub const E_NO_REPLY_WAITING: u64 = 4;
+
 pub const E_BAD_ARG: u64 = 5;
+
 pub const E_NO_CHILDREN: u64 = 6;
 
 /// syscall abi (int 0x80): number in rax, args in rdi,rsi,rdx,r10,r8,r9,
@@ -77,8 +82,6 @@ pub unsafe extern "sysv64" fn handle_user_fault(
     // keep fault exits different from normal exit codes
     exit_task(tid, 0x100 + vector)
 }
-
-// ------------------------------------------------------------------ helpers
 
 fn current_cr3() -> x86_64::PhysAddr {
     x86_64::registers::control::Cr3::read().0.start_address()
