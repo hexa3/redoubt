@@ -36,6 +36,7 @@ pub static BOOTLOADER_CONFIG: BootloaderConfig = {
 entry_point!(kernel_main, config = &BOOTLOADER_CONFIG);
 
 static CONSOLE_ELF: &[u8] = include_bytes!(env!("REDOUBT_CONSOLE_PATH"));
+static HELLO_ELF: &[u8] = include_bytes!(env!("REDOUBT_HELLO_PATH"));
 
 fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
     serial::init();
@@ -98,6 +99,8 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
 
     let _t_console = task::spawn_user(CONSOLE_ELF, "console", &[], None)
         .expect("embedded console ELF is invalid");
+    let _t_hello = task::spawn_user(HELLO_ELF, "hello", &[], None)
+        .expect("embedded hello ELF is invalid");
 
     kprintln!("[redoubt] entering scheduler");
     sched::kickoff()
