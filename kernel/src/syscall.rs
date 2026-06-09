@@ -97,7 +97,12 @@ fn current_cr3() -> x86_64::PhysAddr {
 static MAILBOX: spin::Mutex<Option<(usize, [u64; 5])>> = spin::Mutex::new(None);
 
 fn sys_send(frame: &mut TrapFrame, tid: usize, a: [u64; 6]) {
-    *MAILBOX.lock() = Some((tid, [a[0], a[1], a[2], a[3], a[4]]));
+    let mut mb = MAILBOX.lock();
+    if mb.is_some() {
+        frame.rax = 9; // full, try again
+        return;
+    }
+    *mb = Some((tid, [a[0], a[1], a[2], a[3], a[4]]));
     frame.rax = E_OK;
 }
 

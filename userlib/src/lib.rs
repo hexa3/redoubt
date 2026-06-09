@@ -142,7 +142,10 @@ pub mod msg {
 
 /// put a message in the mailbox
 pub fn send(w: [u64; 5]) {
-    unsafe { sys::raw_full(sys::SYS_SEND, w[0], w[1], w[2], w[3], w[4], 0) };
+    // mailbox might be full, keep trying
+    while unsafe { sys::raw_full(sys::SYS_SEND, w[0], w[1], w[2], w[3], w[4], 0) }.rax != 0 {
+        sys::yield_now();
+    }
 }
 
 /// take a message out of the mailbox if there is one
