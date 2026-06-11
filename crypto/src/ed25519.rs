@@ -5,6 +5,8 @@
 //!   formulas for a = -1, same one does adding and doubling.
 //! - d, sqrt(-1) and the base point get computed at runtime
 //!   from p instead of copied by hand.
+//! - reducing a scalar mod L is just binary long division. none of
+//!   the math is constant time.
 
 #[derive(Clone, Copy)]
 struct Fe([u64; 5]);
@@ -444,4 +446,60 @@ fn scalar_mul_point(scalar_le: &[u8; 32], p: Point) -> Point {
         }
     }
     acc
+}
+
+/// group order L, little endian u32 limbs
+const L_LIMBS: [u32; 8] = [
+    0x5cf5_d3ed,
+    0x5812_631a,
+    0xa2f7_9cd6,
+    0x14de_f9de,
+    0,
+    0,
+    0,
+    0x1000_0000,
+];
+
+fn limbs_geq(a: &[u32; 9], b: &[u32; 8]) -> bool {
+    for i in (0..8).rev() {
+        if a[i] != b[i] {
+            return a[i] > b[i];
+        }
+    }
+    true // equal counts as >=
+}
+
+fn limbs_sub(a: &mut [u32; 9], b: &[u32; 8]) {
+    let mut borrow = 0u64;
+    for i in 0..8 {
+        let cur = a[i] as u64;
+        let sub = b[i] as u64 + borrow;
+        a[i] = (cur.wrapping_sub(sub)) as u32;
+        borrow = if cur < sub { 1 } else { 0 };
+    }
+}
+
+/// reduce any length little endian number mod L
+fn mod_l(input_le: &[u8]) -> [u8; 32] {
+    let nbits = input_le.len() * 8;
+    let mut rem = [0u32; 9];
+    for bit in (0..nbits).rev() {
+        let byte = input_le[bit / 8];
+        let b = (byte >> (bit % 8)) & 1;
+        // rem = rem << 1 | b
+        let mut carry = b as u32;
+        for limb in rem.iter_mut() {
+            let nc = *limb >> 31;
+            *limb = (*limb << 1) | carry;
+            carry = nc;
+        }
+        if limbs_geq(&rem, &L_LIMBS) {
+            limbs_sub(&mut rem, &L_LIMBS);
+        }
+    }
+    let mut out = [0u8; 32];
+    for i in 0..8 {
+        out[i * 4..i * 4 + 4].copy_from_slice(&rem[i].to_le_bytes());
+    }
+    out
 }
