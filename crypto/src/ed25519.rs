@@ -503,3 +503,44 @@ fn mod_l(input_le: &[u8]) -> [u8; 32] {
     }
     out
 }
+
+/// (a*b + c) mod L for 32 byte scalars
+fn mul_add_mod_l(a: &[u8; 32], b: &[u8; 32], c: &[u8; 32]) -> [u8; 32] {
+    // 512 bit product the slow way
+    let mut prod = [0u32; 34]; // up to 17 limbs
+    let mut aa = [0u32; 8];
+    let mut bb = [0u32; 8];
+    for i in 0..8 {
+        aa[i] = u32::from_le_bytes(a[i * 4..i * 4 + 4].try_into().unwrap());
+        bb[i] = u32::from_le_bytes(b[i * 4..i * 4 + 4].try_into().unwrap());
+    }
+    for i in 0..8 {
+        let mut carry: u64 = 0;
+        for j in 0..8 {
+            let cur = prod[i + j] as u64 + (aa[i] as u64) * (bb[j] as u64) + carry;
+            prod[i + j] = cur as u32;
+            carry = cur >> 32;
+        }
+        prod[i + 8] = prod[i + 8].wrapping_add(carry as u32);
+    }
+    // write product + c into a wide little endian buffer
+    let mut wide = [0u8; 144];
+    for (i, limb) in prod.iter().enumerate() {
+        wide[i * 4..i * 4 + 4].copy_from_slice(&limb.to_le_bytes());
+    }
+    // add c (mod 2^136 would be enough, c < 2^253, carry properly)
+    let mut carry = 0u64;
+    for i in 0..32 {
+        let sum = wide[i] as u64 + c[i] as u64 + carry;
+        wide[i] = sum as u8;
+        carry = sum >> 8;
+    }
+    let mut idx = 32;
+    while carry > 0 && idx < wide.len() {
+        let sum = wide[idx] as u64 + carry;
+        wide[idx] = sum as u8;
+        carry = sum >> 8;
+        idx += 1;
+    }
+    mod_l(&wide)
+}
