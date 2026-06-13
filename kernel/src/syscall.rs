@@ -365,6 +365,59 @@ fn ipc_recv(tid: usize, frame_ptr: *mut TrapFrame, ep_slot: u64, deadline: u64) 
     }
 }
 
+fn ipc_reply(tid: usize, frame_ptr: *mut TrapFrame, a: [u64; 6]) -> *mut TrapFrame {
+    let ep_slot = a[0];
+    let reply = [a[1], a[2], a[3], a[4], a[5]];
+    let ep_idx = match get_endpoint_cap(tid, ep_slot, caps::R_WRITE) {
+        Ok(e) => e as usize,
+        Err(e) => {
+            let f = unsafe { &mut *frame_ptr };
+            f.rax = e;
+            return frame_ptr;
+        }
+    };
+
+    let caller = {
+        let mut endpoints = ENDPOINTS.lock();
+        let endpoint = &mut endpoints[ep_idx];
+        if endpoint.active_server != Some(tid) {
+            None
+        } else {
+            endpoint.active_server = None;
+            endpoint.active_caller.take()
+        }
+    };
+    match caller {
+        Some(cid) => {
+            task::with_tasks(|ts| {
+                let ct = ts
+                    .iter_mut()
+                    .find(|t| t.id == cid)
+                    .expect("caller vanished");
+                let cf = ct.saved_rsp as *mut TrapFrame;
+                unsafe {
+                    (*cf).rax = E_OK;
+                    (*cf).rdi = reply[0];
+                    (*cf).rsi = reply[1];
+                    (*cf).rdx = reply[2];
+                    (*cf).r10 = reply[3];
+                    (*cf).r8 = reply[4];
+                }
+                ct.state = TaskState::Ready;
+            });
+            sched::make_ready(cid, true);
+            let f = unsafe { &mut *frame_ptr };
+            f.rax = E_OK;
+            frame_ptr
+        }
+        None => {
+            let f = unsafe { &mut *frame_ptr };
+            f.rax = E_NO_REPLY_WAITING;
+            frame_ptr
+        }
+    }
+}
+
 // ------------------------------------------------------------------- ipc
 // first try: one global mailbox
 
