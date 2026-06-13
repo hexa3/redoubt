@@ -4,23 +4,25 @@
 extern crate alloc;
 
 use redoubt_userlib::msg;
-use redoubt_userlib::sys;
+use redoubt_userlib::{sys, CapSlot};
 
 #[no_mangle]
 fn main() -> ! {
     redoubt_userlib::set_name("console");
     sys::debug_write(b"console: server up\n");
+    let out = CapSlot(0);
     loop {
-        match redoubt_userlib::recv() {
-            Some((tid, words)) => {
+        match out.recv() {
+            Ok((tid, words)) => {
                 let text = msg::unpack(&words);
                 let mut line: alloc::vec::Vec<u8> = b"[tid ".to_vec();
                 push_num(&mut line, tid);
                 line.extend_from_slice(b"] ");
                 line.extend_from_slice(&text);
                 sys::debug_write_raw(&line);
+                out.reply([1, 0, 0, 0, 0]);
             }
-            None => sys::yield_now(),
+            Err(e) => sys::exit(e),
         }
     }
 }
