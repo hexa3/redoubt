@@ -14,6 +14,9 @@ pub mod sys {
     pub const SYS_TICKS: u64 = 11;
     pub const SYS_SEND: u64 = 19;
     pub const SYS_RECV: u64 = 20;
+    pub const SYS_IPC_CALL: u64 = 4;
+    pub const SYS_IPC_RECV: u64 = 5;
+    pub const SYS_IPC_REPLY: u64 = 6;
 
     /// all the registers a syscall gives back (blocking calls get woken with
     /// reply data put in the argument registers).
@@ -112,6 +115,15 @@ pub mod sys {
     }
 }
 
+/// a capability slot number in this process's table
+#[derive(Debug, Clone, Copy)]
+pub struct CapSlot(pub u64);
+
+/// rights bits, have to match kernel/src/caps.rs
+pub const R_READ: u64 = 1 << 0;
+pub const R_WRITE: u64 = 1 << 1;
+pub const R_GRANT: u64 = 1 << 2;
+
 /// ipc message encoding: 5 message words carry up to 40 bytes little endian,
 /// NUL padded. both sides of every protocol use this layout.
 pub mod msg {
@@ -137,6 +149,42 @@ pub mod msg {
             }
         }
         out
+    }
+}
+
+impl CapSlot {
+    /// synchronous call: wait untill the server replies
+    /// returns reply words or errno
+    pub fn call(self, w: [u64; 5]) -> Result<[u64; 5], u64> {
+        // slot + 5 message words fill the six argument registers exactly.
+        let r = unsafe { sys::raw_full(sys::SYS_IPC_CALL, self.0, w[0], w[1], w[2], w[3], w[4]) };
+        if r.rax == 0 {
+            Ok([r.a0, r.a1, r.a2, r.a3, r.a4])
+        } else {
+            Err(r.rax)
+        }
+    }
+
+    /// wait until a caller shows up on this endpoint
+    /// returns (caller_tid, message words), or errno if the cap check failed
+    pub fn recv(self) -> Result<(u64, [u64; 5]), u64> {
+        self.recv_until(0)
+    }
+
+    /// like `recv`, but wakes up with E_TIMEDOUT at absolute tick `deadline`
+    /// (0 = wait forever). lets servers with one thread keep an eye on children.
+    pub fn recv_until(self, deadline: u64) -> Result<(u64, [u64; 5]), u64> {
+        let r = unsafe { sys::raw_full(sys::SYS_IPC_RECV, self.0, deadline, 0, 0, 0, 0) };
+        if r.rax == 0 {
+            Ok((r.a0, [r.a1, r.a2, r.a3, r.a4, r.a5]))
+        } else {
+            Err(r.rax)
+        }
+    }
+
+    /// reply to the current caller (doesn't wait)
+    pub fn reply(self, w: [u64; 5]) -> u64 {
+        unsafe { sys::raw_full(sys::SYS_IPC_REPLY, self.0, w[0], w[1], w[2], w[3], w[4]).rax }
     }
 }
 
