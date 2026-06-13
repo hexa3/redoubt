@@ -3,16 +3,20 @@
 
 extern crate alloc;
 
-use redoubt_userlib::sys;
+use redoubt_userlib::msg;
+use redoubt_userlib::{sys, CapSlot};
 
 #[no_mangle]
 fn main() -> ! {
+    let console = CapSlot(0);
     for i in 1..=3u64 {
         let mut text = alloc::vec::Vec::new();
         text.extend_from_slice(b"hello from task #");
         push_num(&mut text, i);
         text.push(b'\n');
-        redoubt_userlib::send(redoubt_userlib::msg::pack(&text));
+        if console.call(msg::pack(&text)).is_err() {
+            sys::exit(9);
+        }
     }
     sys::exit(7);
 }

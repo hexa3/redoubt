@@ -12,8 +12,6 @@ pub mod sys {
     pub const SYS_SLEEP: u64 = 15;
     pub const SYS_SET_NAME: u64 = 12;
     pub const SYS_TICKS: u64 = 11;
-    pub const SYS_SEND: u64 = 19;
-    pub const SYS_RECV: u64 = 20;
     pub const SYS_IPC_CALL: u64 = 4;
     pub const SYS_IPC_RECV: u64 = 5;
     pub const SYS_IPC_REPLY: u64 = 6;
@@ -185,24 +183,6 @@ impl CapSlot {
     /// reply to the current caller (doesn't wait)
     pub fn reply(self, w: [u64; 5]) -> u64 {
         unsafe { sys::raw_full(sys::SYS_IPC_REPLY, self.0, w[0], w[1], w[2], w[3], w[4]).rax }
-    }
-}
-
-/// put a message in the mailbox
-pub fn send(w: [u64; 5]) {
-    // mailbox might be full, keep trying
-    while unsafe { sys::raw_full(sys::SYS_SEND, w[0], w[1], w[2], w[3], w[4], 0) }.rax != 0 {
-        sys::yield_now();
-    }
-}
-
-/// take a message out of the mailbox if there is one
-pub fn recv() -> Option<(u64, [u64; 5])> {
-    let r = unsafe { sys::raw_full(sys::SYS_RECV, 0, 0, 0, 0, 0, 0) };
-    if r.rax == 0 {
-        Some((r.a0, [r.a1, r.a2, r.a3, r.a4, r.a5]))
-    } else {
-        None
     }
 }
 
