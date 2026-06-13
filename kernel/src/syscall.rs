@@ -266,6 +266,79 @@ fn get_endpoint_cap(tid: usize, slot: u64, need: u64) -> Result<u64, u64> {
     }
 }
 
+fn ipc_call(tid: usize, frame_ptr: *mut TrapFrame, a: [u64; 6]) -> *mut TrapFrame {
+    let ep_slot = a[0];
+    let msg = [a[1], a[2], a[3], a[4], a[5], 0];
+    let ep_idx = match get_endpoint_cap(tid, ep_slot, caps::R_WRITE) {
+        Ok(e) => e as usize,
+        Err(e) => {
+            let f = unsafe { &mut *frame_ptr };
+            f.rax = e;
+            return frame_ptr;
+        }
+    };
+
+    // save the frame before maybe switching away
+    task::with_tasks(|ts| {
+        let t = ts.iter_mut().find(|t| t.id == tid).unwrap();
+        t.saved_rsp = frame_ptr as u64;
+    });
+
+    let receiver_tid = {
+        let mut eps = ENDPOINTS.lock();
+        let ep = &mut eps[ep_idx];
+        let mut receiver_tid = None;
+        // find a receiver waiting on this endpoint
+        task::with_tasks(|ts| {
+            if let Some(w) = ts
+                .iter_mut()
+                .find(|t| matches!(t.state, TaskState::BlockedRecv { endpoint, .. } if endpoint == ep_idx as u64))
+            {
+                let wid = w.id;
+                let wframe = w.saved_rsp as *mut TrapFrame;
+                unsafe {
+                    (*wframe).rax = E_OK;
+                    (*wframe).rdi = tid as u64;
+                    (*wframe).rsi = msg[0];
+                    (*wframe).rdx = msg[1];
+                    (*wframe).r10 = msg[2];
+                    (*wframe).r8 = msg[3];
+                    (*wframe).r9 = msg[4];
+                }
+                w.state = TaskState::Ready;
+                sched::make_ready(wid, true);
+                receiver_tid = Some(wid);
+            }
+        });
+        if let Some(receiver) = receiver_tid {
+            ep.active_caller = Some(tid);
+            ep.active_server = Some(receiver);
+        } else {
+            ep.pending_callers.push_back((tid, msg));
+        }
+        receiver_tid
+    };
+
+    task::with_tasks(|ts| {
+        let t = ts.iter_mut().find(|t| t.id == tid).unwrap();
+        t.state = if receiver_tid.is_some() {
+            TaskState::BlockedCall {
+                endpoint: ep_idx as u64,
+            } // waiting for reply
+        } else {
+            TaskState::BlockedSend {
+                endpoint: ep_idx as u64,
+            }
+        };
+    });
+    sched::set_current(None);
+
+    match sched::pick_next(None) {
+        Some(next) => unsafe { sched::resume(next) as *mut TrapFrame },
+        None => sched::park_idle(),
+    }
+}
+
 // ------------------------------------------------------------------- ipc
 // first try: one global mailbox
 
