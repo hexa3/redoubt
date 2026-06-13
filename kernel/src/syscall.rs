@@ -339,6 +339,32 @@ fn ipc_call(tid: usize, frame_ptr: *mut TrapFrame, a: [u64; 6]) -> *mut TrapFram
     }
 }
 
+fn ipc_recv(tid: usize, frame_ptr: *mut TrapFrame, ep_slot: u64, deadline: u64) -> *mut TrapFrame {
+    let ep_idx = match get_endpoint_cap(tid, ep_slot, 0) {
+        Ok(e) => e as usize,
+        Err(e) => {
+            let f = unsafe { &mut *frame_ptr };
+            f.rax = e;
+            return frame_ptr;
+        }
+    };
+
+    // block until someone calls (or the deadline runs out)
+    task::with_tasks(|ts| {
+        let t = ts.iter_mut().find(|t| t.id == tid).unwrap();
+        t.saved_rsp = frame_ptr as u64;
+        t.state = TaskState::BlockedRecv {
+            endpoint: ep_idx as u64,
+            deadline,
+        };
+    });
+    sched::set_current(None);
+    match sched::pick_next(None) {
+        Some(next) => unsafe { sched::resume(next) as *mut TrapFrame },
+        None => sched::park_idle(),
+    }
+}
+
 // ------------------------------------------------------------------- ipc
 // first try: one global mailbox
 
