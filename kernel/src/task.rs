@@ -38,6 +38,21 @@ pub fn user_range_valid(start: u64, len: usize) -> bool {
 pub enum TaskState {
     Ready,
     Running,
+    /// waiting in sys_ipc_call for a receiver (message queued)
+    BlockedSend {
+        endpoint: u64,
+    },
+    /// call delivered, waiting for the server to reply
+    BlockedCall {
+        endpoint: u64,
+    },
+    /// waiting in sys_ipc_recv for a message. `deadline` is an
+    /// absolute tick, after that the caller wakes up with E_TIMEDOUT;
+    /// 0 means wait forever.
+    BlockedRecv {
+        endpoint: u64,
+        deadline: u64,
+    },
     /// waiting in sys_sleep until the deadline tick
     BlockedSleep {
         until: u64,
