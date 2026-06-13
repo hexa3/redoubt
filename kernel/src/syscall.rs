@@ -16,6 +16,9 @@ pub mod num {
     pub const TICKS: u64 = 11;
     pub const SEND: u64 = 19;
     pub const RECV: u64 = 20;
+    pub const IPC_CALL: u64 = 4;
+    pub const IPC_RECV: u64 = 5;
+    pub const IPC_REPLY: u64 = 6;
 }
 
 pub const E_OK: u64 = 0;
@@ -81,6 +84,9 @@ pub fn dispatch(frame_ptr: *mut TrapFrame) -> *mut TrapFrame {
         num::SLEEP => return sys_sleep(tid, frame_ptr, frame.rdi),
         num::SEND => sys_send(frame, tid, [frame.rdi, frame.rsi, frame.rdx, frame.r10, frame.r8, frame.r9]),
         num::RECV => sys_recv(frame),
+        num::IPC_CALL => return ipc_call(tid, frame_ptr, [frame.rdi, frame.rsi, frame.rdx, frame.r10, frame.r8, frame.r9]),
+        num::IPC_RECV => return ipc_recv(tid, frame_ptr, frame.rdi, frame.rsi),
+        num::IPC_REPLY => return ipc_reply(tid, frame_ptr, [frame.rdi, frame.rsi, frame.rdx, frame.r10, frame.r8, frame.r9]),
         other => {
             kprintln!("[redoubt] unknown syscall {other:#x}");
             frame.rax = u64::MAX;
