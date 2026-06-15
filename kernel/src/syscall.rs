@@ -18,6 +18,7 @@ pub mod num {
     pub const IPC_RECV: u64 = 5;
     pub const IPC_REPLY: u64 = 6;
     pub const TASK_SPAWN: u64 = 8;
+    pub const CAP_DERIVE: u64 = 7;
 }
 
 pub const E_OK: u64 = 0;
@@ -84,6 +85,7 @@ pub fn dispatch(frame_ptr: *mut TrapFrame) -> *mut TrapFrame {
         num::IPC_RECV => return ipc_recv(tid, frame_ptr, frame.rdi, frame.rsi),
         num::IPC_REPLY => return ipc_reply(tid, frame_ptr, [frame.rdi, frame.rsi, frame.rdx, frame.r10, frame.r8, frame.r9]),
         num::TASK_SPAWN => sys_task_spawn(frame, tid, [frame.rdi, frame.rsi, frame.rdx, frame.r10, frame.r8, frame.r9]),
+        num::CAP_DERIVE => sys_cap_derive(frame, tid, [frame.rdi, frame.rsi, frame.rdx, frame.r10, frame.r8, frame.r9]),
         other => {
             kprintln!("[redoubt] unknown syscall {other:#x}");
             frame.rax = u64::MAX;
@@ -561,6 +563,98 @@ fn sys_task_spawn(frame: &mut TrapFrame, tid: usize, a: [u64; 6]) {
             frame.rdi = child_tid as u64;
         }
         Err(()) => frame.rax = E_BAD_ARG,
+    }
+}
+
+/// sys_cap_derive(src_slot, mask, [r_lo, r_len]):
+///   success -> rax=E_OK, rdi=new slot index
+///   failure -> rax=errno
+///
+/// status and data are in different registers.
+///
+/// block caps can only shrink: the requested `[r_lo, r_lo+r_len)` has to
+/// overlap the held range, the new cap covers exactly the
+/// overlap. endpoint/memory caps ignore the range arguments.
+fn sys_cap_derive(frame: &mut TrapFrame, tid: usize, a: [u64; 6]) {
+    let src_slot = a[0];
+    let mask = a[1];
+    let res = task::with_tasks(|ts| {
+        let t = match ts.iter_mut().find(|t| t.id == tid) {
+            Some(t) => t,
+            None => return Err(E_CAP_MISSING),
+        };
+        let src = match t.caps.get(src_slot as usize) {
+            None | Some(None) => return Err(E_CAP_MISSING),
+            Some(Some(c)) => *c,
+        };
+        if src.rights() & caps::R_GRANT == 0 {
+            return Err(E_CAP_DENIED);
+        }
+        let new_rights = src.rights() & mask;
+        if new_rights == 0 {
+            return Err(E_CAP_DENIED);
+        }
+        // ranges only mean something for block caps;
+        // only allowing zero ranges there keeps probing honest.
+        if !matches!(src, Cap::Block { .. }) && (a[2] != 0 || a[3] != 0) {
+            return Err(E_BAD_ARG);
+        }
+        let derived = match src {
+            Cap::Endpoint { endpoint, .. } => Cap::Endpoint {
+                endpoint,
+                rights: new_rights,
+            },
+            Cap::Memory {
+                base_paddr, pages, ..
+            } => Cap::Memory {
+                base_paddr,
+                pages,
+                rights: new_rights,
+            },
+            Cap::Block {
+                disk,
+                lba_start,
+                lbas,
+                ..
+            } => {
+                // requested range overlapped with the held range
+                let req_lo = a[2];
+                let req_hi = match req_lo.checked_add(a[3]) {
+                    Some(h) => h,
+                    None => return Err(E_BAD_ARG),
+                };
+                let hold_hi = lba_start.saturating_add(lbas);
+                let lo = req_lo.max(lba_start);
+                let hi = req_hi.min(hold_hi);
+                if hi <= lo {
+                    // requested range doesnt overlap the held range at all
+                    return Err(E_CAP_DENIED);
+                }
+                Cap::Block {
+                    disk,
+                    lba_start: lo,
+                    lbas: hi - lo,
+                    rights: new_rights,
+                }
+            }
+        };
+        match t.free_cap_slot() {
+            Some(slot) => {
+                t.caps[slot] = Some(derived);
+                Ok(slot as u64)
+            }
+            None => Err(E_CAP_MISSING),
+        }
+    });
+    match res {
+        Ok(slot) => {
+            frame.rax = E_OK;
+            frame.rdi = slot;
+        }
+        Err(e) => {
+            frame.rax = e;
+            frame.rdi = 0;
+        }
     }
 }
 
