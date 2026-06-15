@@ -339,7 +339,7 @@ fn ipc_call(tid: usize, frame_ptr: *mut TrapFrame, a: [u64; 6]) -> *mut TrapFram
 }
 
 fn ipc_recv(tid: usize, frame_ptr: *mut TrapFrame, ep_slot: u64, deadline: u64) -> *mut TrapFrame {
-    let ep_idx = match get_endpoint_cap(tid, ep_slot, 0) {
+    let ep_idx = match get_endpoint_cap(tid, ep_slot, caps::R_READ) {
         Ok(e) => e as usize,
         Err(e) => {
             let f = unsafe { &mut *frame_ptr };
