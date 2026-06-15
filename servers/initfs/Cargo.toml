@@ -1,0 +1,15 @@
+[package]
+name = "redoubt-initfs"
+version = "0.1.0"
+edition = "2021"
+
+[[bin]]
+name = "redoubt-initfs"
+path = "src/main.rs"
+test = false
+
+[dependencies]
+redoubt-userlib = { path = "../../userlib" }
+
+[build-dependencies]
+redoubt-hello = { path = "../hello", artifact = "bin", target = "x86_64-unknown-none" }
