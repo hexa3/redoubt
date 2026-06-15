@@ -20,16 +20,13 @@ pub mod num {
 }
 
 pub const E_OK: u64 = 0;
-
 pub const E_CAP_MISSING: u64 = 1;
-
 pub const E_CAP_DENIED: u64 = 2;
-
 pub const E_NO_REPLY_WAITING: u64 = 4;
-
 pub const E_BAD_ARG: u64 = 5;
-
 pub const E_NO_CHILDREN: u64 = 6;
+/// the endpoint already has a receiver working on an earlier call
+pub const E_ENDPOINT_BUSY: u64 = 8;
 
 /// one ipc endpoint: synchronous handoff with one reply slot
 pub struct Endpoint {
@@ -353,6 +350,13 @@ fn ipc_recv(tid: usize, frame_ptr: *mut TrapFrame, ep_slot: u64, deadline: u64) 
 
     let delivered = {
         let mut eps = ENDPOINTS.lock();
+        // this endpoint only has one reply slot. a receiver can't call recv
+        // again before replying.
+        if eps[ep_idx].active_caller.is_some() {
+            let frame = unsafe { &mut *frame_ptr };
+            frame.rax = E_ENDPOINT_BUSY;
+            return frame_ptr;
+        }
         match eps[ep_idx].pending_callers.pop_front() {
             Some((caller_tid, msg)) => {
                 eps[ep_idx].active_caller = Some(caller_tid);
