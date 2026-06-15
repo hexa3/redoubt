@@ -19,6 +19,16 @@ fn main() -> ! {
     push_num(&mut tmp2, thing as u64);
     tmp2.extend_from_slice(b" bytes\n");
     let _ = x.call(msg::pack(&tmp2));
+    // a write only copy (no grant) should not be able to give hello a cap
+    let w_only = x.derive(redoubt_userlib::R_WRITE).unwrap();
+    match redoubt_userlib::spawn(HELLO_ELF, &[(w_only, redoubt_userlib::R_WRITE)]) {
+        Ok(_) => {
+            let _ = x.call(msg::pack(b"initfs: BUG non-grant cap worked\n"));
+        }
+        Err(_) => {
+            let _ = x.call(msg::pack(b"initfs: non-grant spawn denied\n"));
+        }
+    }
     match redoubt_userlib::spawn(HELLO_ELF, &[(x, redoubt_userlib::R_WRITE)]) {
         Ok(t) => {
             let mut s: alloc::vec::Vec<u8> = b"initfs: started hello tid ".to_vec();

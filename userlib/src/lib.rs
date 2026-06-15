@@ -16,6 +16,7 @@ pub mod sys {
     pub const SYS_IPC_RECV: u64 = 5;
     pub const SYS_IPC_REPLY: u64 = 6;
     pub const SYS_TASK_SPAWN: u64 = 8;
+    pub const SYS_CAP_DERIVE: u64 = 7;
 
     /// all the registers a syscall gives back (blocking calls get woken with
     /// reply data put in the argument registers).
@@ -231,6 +232,28 @@ impl CapSlot {
     /// reply to the current caller (doesn't wait)
     pub fn reply(self, w: [u64; 5]) -> u64 {
         unsafe { sys::raw_full(sys::SYS_IPC_REPLY, self.0, w[0], w[1], w[2], w[3], w[4]).rax }
+    }
+
+    /// make a weaker copy into a new local slot
+    /// ABI: rax=status, rdi=new slot
+    pub fn derive(self, rights_mask: u64) -> Result<CapSlot, u64> {
+        let r = unsafe { sys::raw_full(sys::SYS_CAP_DERIVE, self.0, rights_mask, 0, 0, 0, 0) };
+        if r.rax == 0 {
+            Ok(CapSlot(r.a0))
+        } else {
+            Err(r.rax)
+        }
+    }
+
+    /// make a block cap narrowed to `[lba, lba+lbas)` and the rights
+    /// mask. only works on block caps.
+    pub fn derive_block(self, rights_mask: u64, lba: u64, lbas: u64) -> Result<CapSlot, u64> {
+        let r = unsafe { sys::raw_full(sys::SYS_CAP_DERIVE, self.0, rights_mask, lba, lbas, 0, 0) };
+        if r.rax == 0 {
+            Ok(CapSlot(r.a0))
+        } else {
+            Err(r.rax)
+        }
     }
 }
 
