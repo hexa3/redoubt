@@ -351,6 +351,38 @@ fn ipc_recv(tid: usize, frame_ptr: *mut TrapFrame, ep_slot: u64, deadline: u64) 
         }
     };
 
+    let delivered = {
+        let mut eps = ENDPOINTS.lock();
+        match eps[ep_idx].pending_callers.pop_front() {
+            Some((caller_tid, msg)) => {
+                eps[ep_idx].active_caller = Some(caller_tid);
+                eps[ep_idx].active_server = Some(tid);
+                // the caller was waiting before a receiver showed up. it's
+                // now only waiting for this receiver to reply.
+                task::with_tasks(|ts| {
+                    if let Some(caller) = ts.iter_mut().find(|t| t.id == caller_tid) {
+                        caller.state = TaskState::BlockedCall {
+                            endpoint: ep_idx as u64,
+                        };
+                    }
+                });
+                let f = unsafe { &mut *frame_ptr };
+                f.rax = E_OK;
+                f.rdi = caller_tid as u64;
+                f.rsi = msg[0];
+                f.rdx = msg[1];
+                f.r10 = msg[2];
+                f.r8 = msg[3];
+                f.r9 = msg[4];
+                true
+            }
+            None => false,
+        }
+    };
+    if delivered {
+        return frame_ptr;
+    }
+
     // block until someone calls (or the deadline runs out)
     task::with_tasks(|ts| {
         let t = ts.iter_mut().find(|t| t.id == tid).unwrap();
