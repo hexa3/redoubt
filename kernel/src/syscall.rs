@@ -17,6 +17,7 @@ pub mod num {
     pub const IPC_CALL: u64 = 4;
     pub const IPC_RECV: u64 = 5;
     pub const IPC_REPLY: u64 = 6;
+    pub const TASK_SPAWN: u64 = 8;
 }
 
 pub const E_OK: u64 = 0;
@@ -80,6 +81,7 @@ pub fn dispatch(frame_ptr: *mut TrapFrame) -> *mut TrapFrame {
         num::IPC_CALL => return ipc_call(tid, frame_ptr, [frame.rdi, frame.rsi, frame.rdx, frame.r10, frame.r8, frame.r9]),
         num::IPC_RECV => return ipc_recv(tid, frame_ptr, frame.rdi, frame.rsi),
         num::IPC_REPLY => return ipc_reply(tid, frame_ptr, [frame.rdi, frame.rsi, frame.rdx, frame.r10, frame.r8, frame.r9]),
+        num::TASK_SPAWN => sys_task_spawn(frame, tid, [frame.rdi, frame.rsi, frame.rdx, frame.r10, frame.r8, frame.r9]),
         other => {
             kprintln!("[redoubt] unknown syscall {other:#x}");
             frame.rax = u64::MAX;
@@ -453,6 +455,110 @@ fn ipc_reply(tid: usize, frame_ptr: *mut TrapFrame, a: [u64; 6]) -> *mut TrapFra
             f.rax = E_NO_REPLY_WAITING;
             frame_ptr
         }
+    }
+}
+
+// ---------------------------------------------------------- capabilities
+
+/// make a cap for a child's table from the caller's `src_slot`
+/// spawn keeps the same kernel object (for block caps, the
+/// same lba range) and only shrinks the rights mask. shrinking ranges
+/// needs an explicit CAP_DERIVE in the parent's own table first.
+/// same rules as sys_cap_derive, but it returns the object
+/// instead of installing it.
+fn derive_for_child(tid: usize, src_slot: u64, mask: u64) -> Result<Cap, u64> {
+    task::with_tasks(|ts| {
+        let t = ts.iter_mut().find(|t| t.id == tid).ok_or(E_CAP_MISSING)?;
+        let src = match t.caps.get(src_slot as usize) {
+            None | Some(None) => return Err(E_CAP_MISSING),
+            Some(Some(c)) => *c,
+        };
+        let new_rights = src.rights() & mask;
+        if new_rights == 0 {
+            return Err(E_CAP_DENIED);
+        }
+        Ok(match src {
+            Cap::Endpoint { endpoint, .. } => Cap::Endpoint {
+                endpoint,
+                rights: new_rights,
+            },
+            Cap::Memory {
+                base_paddr, pages, ..
+            } => Cap::Memory {
+                base_paddr,
+                pages,
+                rights: new_rights,
+            },
+            Cap::Block {
+                disk,
+                lba_start,
+                lbas,
+                ..
+            } => Cap::Block {
+                disk,
+                lba_start,
+                lbas,
+                rights: new_rights,
+            },
+        })
+    })
+}
+
+/// sys_task_spawn(elf_ptr, elf_len, spec_ptr, spec_words):
+///
+/// makes a new user task from an elf that lives in the caller's
+/// address space. `spec` is an array of (src_slot, rights_mask) pairs
+/// copied from the caller, each pair has to pass the grant checks and
+/// becomes the child's cap at the same index. this is the only way to
+/// make a process.
+///
+/// success -> rax=E_OK, rdi=child tid; failure -> rax=errno
+fn sys_task_spawn(frame: &mut TrapFrame, tid: usize, a: [u64; 6]) {
+    let elf_ptr = a[0];
+    let elf_len = a[1] as usize;
+    let spec_ptr = a[2];
+    let spec_words = a[3] as usize;
+
+    if elf_len == 0 || spec_words % 2 != 0 {
+        frame.rax = E_BAD_ARG;
+        return;
+    }
+    if spec_words / 2 > crate::caps::CAP_TABLE_SIZE {
+        frame.rax = E_BAD_ARG;
+        return;
+    }
+
+    let Some(elf) = copy_from_user(current_cr3(), elf_ptr, elf_len) else {
+        frame.rax = E_BAD_ARG;
+        return;
+    };
+
+    // empty spec = spawn with no caps at all
+    let mut child_caps: alloc::vec::Vec<Cap> = alloc::vec::Vec::new();
+    if spec_words > 0 {
+        let Some(spec) = copy_from_user(current_cr3(), spec_ptr, spec_words * 8) else {
+            frame.rax = E_BAD_ARG;
+            return;
+        };
+        for pair in spec.chunks_exact(16) {
+            let src_slot = u64::from_le_bytes(pair[0..8].try_into().unwrap());
+            let mask = u64::from_le_bytes(pair[8..16].try_into().unwrap());
+            match derive_for_child(tid, src_slot, mask) {
+                Ok(c) => child_caps.push(c),
+                Err(e) => {
+                    frame.rax = e;
+                    return;
+                }
+            }
+        }
+    }
+
+    match task::spawn_user(&elf, "user", &child_caps, Some(tid)) {
+        Ok(child_tid) => {
+            frame.rax = E_OK;
+            frame.rdi = child_tid as u64;
+        }
+        Err(()) => frame.rax = E_BAD_ARG,
     }
 }
 

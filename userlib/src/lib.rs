@@ -15,6 +15,7 @@ pub mod sys {
     pub const SYS_IPC_CALL: u64 = 4;
     pub const SYS_IPC_RECV: u64 = 5;
     pub const SYS_IPC_REPLY: u64 = 6;
+    pub const SYS_TASK_SPAWN: u64 = 8;
 
     /// all the registers a syscall gives back (blocking calls get woken with
     /// reply data put in the argument registers).
@@ -230,6 +231,37 @@ impl CapSlot {
     /// reply to the current caller (doesnt wait)
     pub fn reply(self, w: [u64; 5]) -> u64 {
         unsafe { sys::raw_full(sys::SYS_IPC_REPLY, self.0, w[0], w[1], w[2], w[3], w[4]).rax }
+    }
+}
+
+/// spawn a new task from `elf` (bytes in this process's memory)
+///
+/// `grants` gives caps to the child: element i becomes the child's
+/// slot i. every source slot needs R_GRANT, the child gets whatever
+/// the mask and the held rights have in common. returns the child's
+/// task id
+pub fn spawn(elf: &[u8], grants: &[(CapSlot, u64)]) -> Result<u64, u64> {
+    // spec layout: (src_slot, rights_mask) pairs of little endian u64s
+    let mut spec = alloc::vec::Vec::with_capacity(grants.len() * 16);
+    for (slot, mask) in grants {
+        spec.extend_from_slice(&slot.0.to_le_bytes());
+        spec.extend_from_slice(&mask.to_le_bytes());
+    }
+    let r = unsafe {
+        sys::raw_full(
+            sys::SYS_TASK_SPAWN,
+            elf.as_ptr() as u64,
+            elf.len() as u64,
+            spec.as_ptr() as u64,
+            (spec.len() / 8) as u64,
+            0,
+            0,
+        )
+    };
+    if r.rax == 0 {
+        Ok(r.a0)
+    } else {
+        Err(r.rax)
     }
 }
 
