@@ -19,6 +19,20 @@ fn main() -> ! {
     push_num(&mut tmp2, thing as u64);
     tmp2.extend_from_slice(b" bytes\n");
     let _ = x.call(msg::pack(&tmp2));
+    match redoubt_userlib::spawn(HELLO_ELF, &[(x, redoubt_userlib::R_WRITE)]) {
+        Ok(t) => {
+            let mut s: alloc::vec::Vec<u8> = b"initfs: started hello tid ".to_vec();
+            push_num(&mut s, t);
+            s.push(b'\n');
+            let _ = x.call(msg::pack(&s));
+        }
+        Err(e) => {
+            let mut s: alloc::vec::Vec<u8> = b"initfs: spawn failed ".to_vec();
+            push_num(&mut s, e);
+            s.push(b'\n');
+            let _ = x.call(msg::pack(&s));
+        }
+    }
     loop {
         let _ = redoubt_userlib::sleep(1000);
     }
