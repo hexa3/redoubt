@@ -6,6 +6,9 @@ extern crate alloc;
 use redoubt_userlib::msg;
 use redoubt_userlib::{sys, CapSlot};
 
+// messages starting with SOH get printed as is (no [tid] prefix)
+const SOH: u8 = 0x01;
+
 #[no_mangle]
 fn main() -> ! {
     redoubt_userlib::set_name("console");
@@ -15,11 +18,17 @@ fn main() -> ! {
         match out.recv() {
             Ok((tid, words)) => {
                 let text = msg::unpack(&words);
-                let mut line: alloc::vec::Vec<u8> = b"[tid ".to_vec();
-                push_num(&mut line, tid);
-                line.extend_from_slice(b"] ");
-                line.extend_from_slice(&text);
-                sys::debug_write_raw(&line);
+                let prefixed: alloc::vec::Vec<u8> = match text.first() {
+                    Some(&SOH) => text[1..].to_vec(),
+                    _ => {
+                        let mut line: alloc::vec::Vec<u8> = b"[tid ".to_vec();
+                        push_num(&mut line, tid);
+                        line.extend_from_slice(b"] ");
+                        line.extend_from_slice(&text);
+                        line
+                    }
+                };
+                sys::debug_write_raw(&prefixed);
                 out.reply([1, 0, 0, 0, 0]);
             }
             Err(e) => sys::exit(e),

@@ -150,6 +150,53 @@ pub mod msg {
     }
 }
 
+/// print any length of text through a console endpoint
+///
+/// ipc messages only fit 40 bytes and [`msg::pack`] just cuts off longer
+/// ones. this sends pieces one after another, every piece after the first
+/// one has its own SOH marker and the console prints each one as is.
+pub fn print_split(ep: CapSlot, data: &[u8]) -> bool {
+    const SOH: u8 = 0x01;
+    for chunk in data.chunks(37) {
+        let mut m = alloc::vec![SOH];
+        m.extend_from_slice(chunk);
+        if ep.call(msg::pack(&m)).is_err() {
+            return false;
+        }
+    }
+    true
+}
+
+/// encoding for protocols that have to send any bytes
+/// (program images have NULs in them, which [`msg::unpack`] would cut off).
+/// exactly `bytes.len()` (<= 40, zero padded) goes into five words
+pub mod raw {
+    /// pack bytes into five words, zero padding the end
+    pub fn pack(bytes: &[u8]) -> [u64; 5] {
+        let mut out = [0u64; 5];
+        let mut tmp = [0u8; 40];
+        let n = bytes.len().min(40);
+        tmp[..n].copy_from_slice(&bytes[..n]);
+        for (i, w) in out.iter_mut().enumerate() {
+            *w = u64::from_le_bytes(tmp[i * 8..i * 8 + 8].try_into().unwrap());
+        }
+        out
+    }
+
+    /// unpack all 40 bytes from five words (no NUL trimming)
+    pub fn unpack_all(words: &[u64; 5], out: &mut [u8]) {
+        let n = out.len().min(40);
+        for i in 0..n / 8 {
+            out[i * 8..i * 8 + 8].copy_from_slice(&words[i].to_le_bytes());
+        }
+        let rem = n % 8;
+        if rem > 0 {
+            let b = words[n / 8].to_le_bytes();
+            out[(n / 8) * 8..n].copy_from_slice(&b[..rem]);
+        }
+    }
+}
+
 impl CapSlot {
     /// synchronous call: wait until the server replies
     /// returns reply words or errno
