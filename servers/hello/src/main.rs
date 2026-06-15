@@ -6,12 +6,17 @@ extern crate alloc;
 use redoubt_userlib::msg;
 use redoubt_userlib::{sys, CapSlot};
 
+// redoubt-hello: the first task spawned by userspace (initfs starts us
+// from its built in program store, with a write only console cap as
+// our slot 0). shows that SYS_TASK_SPAWN, passing caps between tasks,
+// and ipc from a process that another process made.
+
 #[no_mangle]
 fn main() -> ! {
     let console = CapSlot(0);
     for i in 1..=3u64 {
         let mut text = alloc::vec::Vec::new();
-        text.extend_from_slice(b"hello from task #");
+        text.extend_from_slice(b"hello from spawned task #");
         push_num(&mut text, i);
         text.push(b'\n');
         if console.call(msg::pack(&text)).is_err() {
