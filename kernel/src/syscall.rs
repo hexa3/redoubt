@@ -29,6 +29,8 @@ pub const E_NO_CHILDREN: u64 = 6;
 /// the endpoint already has a receiver working on an earlier call
 pub const E_ENDPOINT_BUSY: u64 = 8;
 
+const MAX_SPAWN_ELF: usize = 2 * 1024 * 1024;
+
 /// one ipc endpoint: synchronous handoff with one reply slot
 pub struct Endpoint {
     /// callers waiting for a receiver, in order
@@ -519,7 +521,7 @@ fn sys_task_spawn(frame: &mut TrapFrame, tid: usize, a: [u64; 6]) {
     let spec_ptr = a[2];
     let spec_words = a[3] as usize;
 
-    if elf_len == 0 || spec_words % 2 != 0 {
+    if elf_len == 0 || elf_len > MAX_SPAWN_ELF || spec_words % 2 != 0 {
         frame.rax = E_BAD_ARG;
         return;
     }
