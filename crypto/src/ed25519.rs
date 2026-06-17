@@ -1,5 +1,6 @@
-//! ed25519 (rfc 8032).
+//! ed25519 signatures (rfc 8032).
 //!
+//! how it works:
 //! - field math in five 51-bit limbs, curve math in extended
 //!   homogeneous coords (X:Y:Z:T) with the add-2008-hwcd-3
 //!   formulas for a = -1, same one does adding and doubling.
@@ -7,6 +8,8 @@
 //!   from p instead of copied by hand.
 //! - reducing a scalar mod L is just binary long division. none of
 //!   the math is constant time.
+
+use crate::sha512::{sha512, Sha512};
 
 #[derive(Clone, Copy)]
 struct Fe([u64; 5]);
@@ -543,4 +546,60 @@ fn mul_add_mod_l(a: &[u8; 32], b: &[u8; 32], c: &[u8; 32]) -> [u8; 32] {
         idx += 1;
     }
     mod_l(&wide)
+}
+
+pub const SEED_LEN: usize = 32;
+
+pub const PUBLIC_LEN: usize = 32;
+
+pub const SIGNATURE_LEN: usize = 64;
+
+/// turn a seed into the clamped secret scalar and the nonce prefix
+fn expand_seed(seed: &[u8; SEED_LEN]) -> ([u8; 32], [u8; 32]) {
+    let h = sha512(seed);
+    let mut a = [0u8; 32];
+    a.copy_from_slice(&h[0..32]);
+    a[0] &= 248;
+    a[31] &= 127;
+    a[31] |= 64;
+    let mut prefix = [0u8; 32];
+    prefix.copy_from_slice(&h[32..64]);
+    (a, prefix)
+}
+
+/// public key for a seed
+pub fn public_from_seed(seed: &[u8; SEED_LEN]) -> [u8; PUBLIC_LEN] {
+    let (a, _) = expand_seed(seed);
+    scalar_mul_base(&a).compress()
+}
+
+pub fn keypair(seed: &[u8; SEED_LEN]) -> ([u8; PUBLIC_LEN], [u8; SEED_LEN]) {
+    (public_from_seed(seed), *seed)
+}
+
+/// sign `msg` with `seed`, gives back R||S
+pub fn sign(seed: &[u8; SEED_LEN], msg: &[u8]) -> [u8; SIGNATURE_LEN] {
+    let (a_scalar, prefix) = expand_seed(seed);
+    let a_point = scalar_mul_base(&a_scalar);
+    let a_bytes = a_point.compress();
+
+    let mut rh = Sha512::new();
+    rh.update(&prefix);
+    rh.update(msg);
+    let r = mod_l(&rh.finalize());
+
+    let big_r = scalar_mul_base(&r);
+    let r_bytes = big_r.compress();
+
+    let mut kh = Sha512::new();
+    kh.update(&r_bytes);
+    kh.update(&a_bytes);
+    kh.update(msg);
+    let k = mod_l(&kh.finalize());
+
+    let s = mul_add_mod_l(&k, &a_scalar, &r);
+    let mut sig = [0u8; SIGNATURE_LEN];
+    sig[0..32].copy_from_slice(&r_bytes);
+    sig[32..64].copy_from_slice(&s);
+    sig
 }
