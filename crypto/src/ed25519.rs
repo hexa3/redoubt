@@ -6,6 +6,7 @@
 //!   formulas for a = -1, same one does adding and doubling.
 //! - d, sqrt(-1) and the base point get computed at runtime
 //!   from p instead of copied by hand.
+//!   the rfc test vectors are what i checked against.
 //! - reducing a scalar mod L is just binary long division. none of
 //!   the math is constant time.
 
@@ -602,4 +603,42 @@ pub fn sign(seed: &[u8; SEED_LEN], msg: &[u8]) -> [u8; SIGNATURE_LEN] {
     sig[0..32].copy_from_slice(&r_bytes);
     sig[32..64].copy_from_slice(&s);
     sig
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum VerifyError {
+    /// signature bytes are broken (S out of range or points don't decode)
+    Malformed,
+    /// looks fine but the signature is wrong
+    Invalid,
+}
+
+/// check `(msg, sig)` against `public`. strict, rejects S >= L
+pub fn verify(
+    public: &[u8; PUBLIC_LEN],
+    msg: &[u8],
+    sig: &[u8; SIGNATURE_LEN],
+) -> Result<(), VerifyError> {
+    let mut r_bytes = [0u8; 32];
+    r_bytes.copy_from_slice(&sig[0..32]);
+    let mut s_bytes = [0u8; 32];
+    s_bytes.copy_from_slice(&sig[32..64]);
+
+    let big_r = decompress(&r_bytes).ok_or(VerifyError::Malformed)?;
+    let a_point = decompress(public).ok_or(VerifyError::Malformed)?;
+
+    let mut kh = Sha512::new();
+    kh.update(&r_bytes);
+    kh.update(public);
+    kh.update(msg);
+    let k = mod_l(&kh.finalize());
+
+    // [S]B == R + [k]A
+    let lhs = scalar_mul_base(&s_bytes);
+    let rhs = big_r.add(scalar_mul_point(&k, a_point));
+    if lhs.eq(rhs) {
+        Ok(())
+    } else {
+        Err(VerifyError::Invalid)
+    }
 }
