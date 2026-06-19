@@ -131,11 +131,16 @@ fn wake_expired() {
     task::with_tasks(|ts| {
         for t in ts.iter_mut() {
             let expired = match t.state {
+                TaskState::BlockedRecv { deadline, .. } => deadline != 0 && now >= deadline,
                 TaskState::BlockedSleep { until } => now >= until,
                 _ => false,
             };
             if expired {
-                unsafe { (*(t.saved_rsp as *mut TrapFrame)).rax = syscall::E_OK };
+                if matches!(t.state, TaskState::BlockedRecv { .. }) {
+                    unsafe { (*(t.saved_rsp as *mut TrapFrame)).rax = syscall::E_TIMEDOUT };
+                } else {
+                    unsafe { (*(t.saved_rsp as *mut TrapFrame)).rax = syscall::E_OK };
+                }
                 t.state = TaskState::Ready;
                 woke.push(t.id);
             }
