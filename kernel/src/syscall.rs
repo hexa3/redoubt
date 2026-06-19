@@ -477,6 +477,9 @@ fn derive_for_child(tid: usize, src_slot: u64, mask: u64) -> Result<Cap, u64> {
             None | Some(None) => return Err(E_CAP_MISSING),
             Some(Some(c)) => *c,
         };
+        if src.rights() & caps::R_GRANT == 0 {
+            return Err(E_CAP_DENIED);
+        }
         let new_rights = src.rights() & mask;
         if new_rights == 0 {
             return Err(E_CAP_DENIED);
