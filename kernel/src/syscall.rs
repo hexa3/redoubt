@@ -20,6 +20,7 @@ pub mod num {
     pub const TASK_SPAWN: u64 = 8;
     pub const CAP_DERIVE: u64 = 7;
     pub const WAIT: u64 = 9;
+    pub const KILL: u64 = 16;
 }
 
 /// SYS_WAIT flags
@@ -95,6 +96,7 @@ pub fn dispatch(frame_ptr: *mut TrapFrame) -> *mut TrapFrame {
         num::TASK_SPAWN => sys_task_spawn(frame, tid, [frame.rdi, frame.rsi, frame.rdx, frame.r10, frame.r8, frame.r9]),
         num::CAP_DERIVE => sys_cap_derive(frame, tid, [frame.rdi, frame.rsi, frame.rdx, frame.r10, frame.r8, frame.r9]),
         num::WAIT => return sys_wait(tid, frame_ptr, frame.rdi, frame.rsi),
+        num::KILL => return sys_kill(frame_ptr, tid, frame.rdi),
         other => {
             kprintln!("[redoubt] unknown syscall {other:#x}");
             frame.rax = u64::MAX;
@@ -900,4 +902,31 @@ fn sys_sleep(tid: usize, frame_ptr: *mut TrapFrame, delta: u64) -> *mut TrapFram
         Some(next) => unsafe { sched::resume(next) as *mut TrapFrame },
         None => sched::park_idle(),
     }
+}
+
+/// SYS_KILL(tid): kill a child. only the parent can kill a task.
+/// the victim goes through the normal exit path (zombie -> wait/reap),
+/// including the ipc cleanup.
+fn sys_kill(frame_ptr: *mut TrapFrame, tid: usize, victim: u64) -> *mut TrapFrame {
+    let victim = victim as usize;
+    if victim == tid {
+        let f = unsafe { &mut *frame_ptr };
+        f.rax = E_BAD_ARG;
+        return frame_ptr;
+    }
+    let is_child =
+        task::with_tasks(|ts| ts.iter().any(|t| t.id == victim && t.parent == Some(tid)));
+    if !is_child {
+        let f = unsafe { &mut *frame_ptr };
+        f.rax = E_CAP_DENIED;
+        return frame_ptr;
+    }
+    // 0x200 means it got killed (fault exits are 0x100 + vector). runs
+    // the victim's exit right here on the killer's stack, the victim isnt
+    // running. freeing the dead task's stack waits for the next trap like
+    // normal.
+    terminate_lifecycle(victim, 0x200);
+    let f = unsafe { &mut *frame_ptr };
+    f.rax = E_OK;
+    frame_ptr
 }

@@ -18,6 +18,7 @@ pub mod sys {
     pub const SYS_TASK_SPAWN: u64 = 8;
     pub const SYS_CAP_DERIVE: u64 = 7;
     pub const SYS_WAIT: u64 = 9;
+    pub const SYS_KILL: u64 = 16;
 
     /// all the registers a syscall gives back (blocking calls get woken with
     /// reply data put in the argument registers).
@@ -335,6 +336,16 @@ pub fn set_name(name: &str) -> bool {
 /// sleep for at least `ticks` timer ticks. wakes with E_OK
 pub fn sleep(ticks: u64) -> Result<(), u64> {
     let r = unsafe { sys::raw_full(sys::SYS_SLEEP, ticks, 0, 0, 0, 0, 0) };
+    if r.rax == 0 {
+        Ok(())
+    } else {
+        Err(r.rax)
+    }
+}
+
+/// kill a child process
+pub fn kill(tid: u64) -> Result<(), u64> {
+    let r = unsafe { sys::raw_full(sys::SYS_KILL, tid, 0, 0, 0, 0, 0) };
     if r.rax == 0 {
         Ok(())
     } else {
