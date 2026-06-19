@@ -7,6 +7,7 @@ use redoubt_userlib::msg;
 use redoubt_userlib::{sys, CapSlot};
 
 static HELLO_ELF: &[u8] = include_bytes!(env!("REDOUBT_ELF_HELLO"));
+static FAULT_TEST_ELF: &[u8] = include_bytes!(env!("REDOUBT_ELF_FAULT_TEST"));
 
 // initfs: first userspace program, starts everything else
 
@@ -45,6 +46,15 @@ fn main() -> ! {
         Err(e) => {
             let mut s: alloc::vec::Vec<u8> = b"initfs: spawn failed ".to_vec();
             push_num(&mut s, e);
+            s.push(b'\n');
+            let _ = x.call(msg::pack(&s));
+        }
+    }
+    // fault-test crashes on purpose, kernel should give us 0x106
+    if let Ok(t) = redoubt_userlib::spawn(FAULT_TEST_ELF, &[]) {
+        if let Ok((_, code)) = redoubt_userlib::wait_for(t) {
+            let mut s: alloc::vec::Vec<u8> = b"initfs: fault-test exited ".to_vec();
+            push_num(&mut s, code);
             s.push(b'\n');
             let _ = x.call(msg::pack(&s));
         }
