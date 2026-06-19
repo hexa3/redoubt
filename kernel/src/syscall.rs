@@ -38,6 +38,8 @@ pub const E_PEER_DIED: u64 = 7;
 pub const E_ENDPOINT_BUSY: u64 = 8;
 /// nothing to do and the caller said don't wait (WAIT_NOHANG)
 pub const E_WOULD_BLOCK: u64 = 9;
+/// a wait (recv deadline / sleep) ran out
+pub const E_TIMEDOUT: u64 = 10;
 
 const MAX_SPAWN_ELF: usize = 2 * 1024 * 1024;
 
