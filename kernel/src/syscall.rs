@@ -226,22 +226,75 @@ fn yield_task(tid: usize, frame_ptr: *mut TrapFrame) -> *mut TrapFrame {
     unsafe { sched::resume(next) as *mut TrapFrame }
 }
 
-fn exit_task(tid: usize, code: u64) -> *mut TrapFrame {
-    // parent waiting for us?
-    let parent_waiting = task::with_tasks(|ts| {
-        let me = ts.iter_mut().find(|t| t.id == tid)?;
+/// everything that happens when a task dies except handing off the cpu: becoming a
+/// zombie, orphaning, giving the exit code, ipc cleanup. safe for any
+/// task that's not running: it only touches the victim's saved state, never the
+/// cpu. exiting yourself also hands off the cpu, see `exit_task` below.
+fn terminate_lifecycle(tid: usize, code: u64) {
+    // become a zombie, find our parent and any children.
+    enum Fate {
+        /// parent is alive and waiting: give it the code, then reap ourselves
+        Deliver(usize),
+        /// parent is alive but not waiting yet: stay a zombie it can read later
+        Linger,
+        /// no parent alive (or the kernel spawned us): nobody can wait on us
+        Orphan,
+    }
+    // collect the orphaned zombie children while holding the task table
+    // lock and queue their teardown only after letting go of it
+    // (`schedule_reap` takes the same lock).
+    let (fate, orphaned_zombies) = task::with_tasks(|ts| {
+        let me = match ts.iter_mut().find(|t| t.id == tid) {
+            Some(t) => t,
+            None => return (Fate::Orphan, alloc::vec::Vec::new()),
+        };
         me.state = TaskState::Zombie { code };
-        let pid = me.parent?;
-        let p = ts.iter().find(|t| t.id == pid)?;
-        match p.state {
-            TaskState::BlockedWait { child } if child.is_none() || child == Some(tid) => Some(pid),
-            _ => None,
+        let parent = me.parent;
+        // orphan the children first. already dead ones get reaped right away,
+        // live ones orphan themselves when they exit.
+        let kids: alloc::vec::Vec<usize> = ts
+            .iter()
+            .filter(|t| t.parent == Some(tid))
+            .map(|t| t.id)
+            .collect();
+        let mut orphaned_zombies = alloc::vec::Vec::new();
+        for kid in kids {
+            if let Some(k) = ts.iter_mut().find(|t| t.id == kid) {
+                k.parent = None;
+                if matches!(k.state, TaskState::Zombie { .. }) {
+                    orphaned_zombies.push(kid);
+                }
+            }
         }
+        let fate = match parent {
+            Some(pid) => match ts.iter().find(|t| t.id == pid) {
+                Some(p) => match p.state {
+                    TaskState::BlockedWait { child } if child.is_none() || child == Some(tid) => {
+                        Fate::Deliver(pid)
+                    }
+                    _ => Fate::Linger,
+                },
+                None => Fate::Orphan,
+            },
+            None => Fate::Orphan,
+        };
+        (fate, orphaned_zombies)
     });
-    match parent_waiting {
-        Some(pid) => {
+
+    for zombie in orphaned_zombies {
+        task::schedule_reap(zombie);
+    }
+
+    // a server can fault or exit after taking an ipc request. clean up its
+    // callers before picking another task.
+    match fate {
+        Fate::Deliver(pid) => {
+            // give the exit code to the waiting parent before anything else
             task::with_tasks(|ts| {
-                let p = ts.iter_mut().find(|t| t.id == pid).unwrap();
+                let p = ts
+                    .iter_mut()
+                    .find(|t| t.id == pid)
+                    .expect("parent vanished");
                 let pf = p.saved_rsp as *mut TrapFrame;
                 unsafe {
                     (*pf).rax = E_OK;
@@ -254,10 +307,23 @@ fn exit_task(tid: usize, code: u64) -> *mut TrapFrame {
             task::schedule_reap(tid);
             kprintln!("[redoubt] tid {tid} exited (code={code:#x})");
         }
-        None => {
+        Fate::Linger => {
+            kprintln!("[redoubt] tid {tid} exited (code={code:#x})");
+        }
+        Fate::Orphan => {
+            task::schedule_reap(tid);
             kprintln!("[redoubt] tid {tid} exited (code={code:#x})");
         }
     }
+}
+
+/// exit for the current task: do the exit stuff, then give the cpu
+/// to whoever is next. the dead task stays queued until its stack can be
+/// freed safely (next trap). never returns normally: the
+/// returned "frame pointer" is the next task's kernel RSP, like the trap
+/// stub expects.
+fn exit_task(tid: usize, code: u64) -> *mut TrapFrame {
+    terminate_lifecycle(tid, code);
     sched::set_current(None);
     match sched::pick_next(None) {
         Some(next) => unsafe { sched::resume(next) as *mut TrapFrame },
