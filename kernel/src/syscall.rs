@@ -601,6 +601,14 @@ fn ipc_recv(tid: usize, frame_ptr: *mut TrapFrame, ep_slot: u64, deadline: u64) 
         return frame_ptr;
     }
 
+    // a deadline at or before the current tick means the caller is polling:
+    // return right away instead of waiting for the next timer interrupt.
+    if deadline != 0 && deadline <= crate::interrupts::ticks() {
+        let frame = unsafe { &mut *frame_ptr };
+        frame.rax = E_TIMEDOUT;
+        return frame_ptr;
+    }
+
     // block until someone calls (or the deadline runs out)
     task::with_tasks(|ts| {
         let t = ts.iter_mut().find(|t| t.id == tid).unwrap();
