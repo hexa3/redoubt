@@ -295,6 +295,19 @@ fn sys_wait(tid: usize, frame_ptr: *mut TrapFrame, _flags: u64, child: u64) -> *
         return frame_ptr;
     }
 
+    // children still alive? wait until one exits
+    let has_living = task::with_tasks(|ts| {
+        ts.iter().any(|t| {
+            t.parent == Some(tid)
+                && wanted.is_none_or(|id| t.id == id)
+                && !matches!(t.state, TaskState::Zombie { .. })
+        })
+    });
+    if !has_living {
+        let f = unsafe { &mut *frame_ptr };
+        f.rax = E_NO_CHILDREN;
+        return frame_ptr;
+    }
     task::with_tasks(|ts| {
         let t = ts.iter_mut().find(|t| t.id == tid).unwrap();
         t.saved_rsp = frame_ptr as u64;
