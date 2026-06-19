@@ -1,0 +1,12 @@
+[package]
+name = "redoubt-fault-test"
+version = "0.1.0"
+edition = "2021"
+
+[[bin]]
+name = "redoubt-fault-test"
+path = "src/main.rs"
+test = false
+
+[dependencies]
+redoubt-userlib = { path = "../../userlib" }

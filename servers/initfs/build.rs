@@ -19,4 +19,10 @@ fn main() {
         "cargo:rustc-env=REDOUBT_ELF_HELLO={}",
         PathBuf::from(hello).display()
     );
+    let fault_test = std::env::var_os("CARGO_BIN_FILE_REDOUBT_FAULT_TEST_redoubt-fault-test")
+        .expect("fault-test artifact missing");
+    println!(
+        "cargo:rustc-env=REDOUBT_ELF_FAULT_TEST={}",
+        PathBuf::from(fault_test).display()
+    );
 }

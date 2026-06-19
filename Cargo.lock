@@ -275,6 +275,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "redoubt-fault-test"
+version = "0.1.0"
+dependencies = [
+ "redoubt-userlib",
+]
+
+[[package]]
 name = "redoubt-hello"
 version = "0.1.0"
 dependencies = [
@@ -285,6 +292,7 @@ dependencies = [
 name = "redoubt-initfs"
 version = "0.1.0"
 dependencies = [
+ "redoubt-fault-test",
  "redoubt-hello",
  "redoubt-userlib",
 ]
