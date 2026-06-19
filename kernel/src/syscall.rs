@@ -22,6 +22,9 @@ pub mod num {
     pub const WAIT: u64 = 9;
 }
 
+/// SYS_WAIT flags
+pub const WAIT_NOHANG: u64 = 1;
+
 pub const E_OK: u64 = 0;
 pub const E_CAP_MISSING: u64 = 1;
 pub const E_CAP_DENIED: u64 = 2;
@@ -32,6 +35,8 @@ pub const E_NO_CHILDREN: u64 = 6;
 pub const E_PEER_DIED: u64 = 7;
 /// the endpoint already has a receiver working on an earlier call
 pub const E_ENDPOINT_BUSY: u64 = 8;
+/// nothing to do and the caller said don't wait (WAIT_NOHANG)
+pub const E_WOULD_BLOCK: u64 = 9;
 
 const MAX_SPAWN_ELF: usize = 2 * 1024 * 1024;
 
@@ -382,7 +387,7 @@ fn abort_ipc_for_exiting_task(tid: usize) {
 /// in rdi/rsi. child 0 means any child, otherwise only that one. with
 /// WAIT_NOHANG it gives E_WOULD_BLOCK instead of waiting, and if theres no
 /// matching child at all it gives E_NO_CHILDREN.
-fn sys_wait(tid: usize, frame_ptr: *mut TrapFrame, _flags: u64, child: u64) -> *mut TrapFrame {
+fn sys_wait(tid: usize, frame_ptr: *mut TrapFrame, flags: u64, child: u64) -> *mut TrapFrame {
     let wanted = match usize::try_from(child) {
         Ok(0) => None,
         Ok(id) => Some(id),
@@ -421,6 +426,12 @@ fn sys_wait(tid: usize, frame_ptr: *mut TrapFrame, _flags: u64, child: u64) -> *
         f.rax = E_NO_CHILDREN;
         return frame_ptr;
     }
+    if flags & WAIT_NOHANG != 0 {
+        let f = unsafe { &mut *frame_ptr };
+        f.rax = E_WOULD_BLOCK;
+        return frame_ptr;
+    }
+
     task::with_tasks(|ts| {
         let t = ts.iter_mut().find(|t| t.id == tid).unwrap();
         t.saved_rsp = frame_ptr as u64;

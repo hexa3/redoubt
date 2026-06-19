@@ -342,6 +342,18 @@ pub fn sleep(ticks: u64) -> Result<(), u64> {
     }
 }
 
+/// wait() that returns right away when nothing has exited.
+/// E_WOULD_BLOCK means there are children but none exited yet
+pub fn try_wait() -> Result<Option<(u64, u64)>, u64> {
+    const WAIT_NOHANG: u64 = 1;
+    let r = unsafe { sys::raw_full(sys::SYS_WAIT, WAIT_NOHANG, 0, 0, 0, 0, 0) };
+    match r.rax {
+        0 => Ok(Some((r.a0, r.a1))),
+        9 => Ok(None), // E_WOULD_BLOCK
+        e => Err(e),
+    }
+}
+
 #[panic_handler]
 fn panic(info: &core::panic::PanicInfo) -> ! {
     // print it and die. theres no unwinding in no_std anyway.
