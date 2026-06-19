@@ -28,6 +28,8 @@ pub const E_CAP_DENIED: u64 = 2;
 pub const E_NO_REPLY_WAITING: u64 = 4;
 pub const E_BAD_ARG: u64 = 5;
 pub const E_NO_CHILDREN: u64 = 6;
+/// the receiver handling an ipc call exited before it replied
+pub const E_PEER_DIED: u64 = 7;
 /// the endpoint already has a receiver working on an earlier call
 pub const E_ENDPOINT_BUSY: u64 = 8;
 
@@ -287,6 +289,10 @@ fn terminate_lifecycle(tid: usize, code: u64) {
 
     // a server can fault or exit after taking an ipc request. clean up its
     // callers before picking another task.
+    abort_ipc_for_exiting_task(tid);
+
+    // a server can fault or exit after taking an ipc request. clean up its
+    // callers before picking another task.
     match fate {
         Fate::Deliver(pid) => {
             // give the exit code to the waiting parent before anything else
@@ -328,6 +334,47 @@ fn exit_task(tid: usize, code: u64) -> *mut TrapFrame {
     match sched::pick_next(None) {
         Some(next) => unsafe { sched::resume(next) as *mut TrapFrame },
         None => sched::park_idle(),
+    }
+}
+
+/// take an exiting task out of all the ipc stuff. calls given to a dying
+/// receiver fail on purpose, calls made by a dying task are thrown away.
+fn abort_ipc_for_exiting_task(tid: usize) {
+    let mut stranded = alloc::vec::Vec::new();
+    {
+        let mut endpoints = ENDPOINTS.lock();
+        for endpoint in endpoints.iter_mut() {
+            endpoint
+                .pending_callers
+                .retain(|(caller, _)| *caller != tid);
+            if endpoint.active_caller == Some(tid) {
+                endpoint.active_caller = None;
+                endpoint.active_server = None;
+            }
+            if endpoint.active_server == Some(tid) {
+                if let Some(caller) = endpoint.active_caller.take() {
+                    stranded.push(caller);
+                }
+                endpoint.active_server = None;
+            }
+        }
+    }
+
+    for caller in stranded {
+        let woke = task::with_tasks(|tasks| {
+            let Some(task) = tasks.iter_mut().find(|task| task.id == caller) else {
+                return false;
+            };
+            if !matches!(task.state, TaskState::BlockedCall { .. }) {
+                return false;
+            }
+            unsafe { (*(task.saved_rsp as *mut TrapFrame)).rax = E_PEER_DIED };
+            task.state = TaskState::Ready;
+            true
+        });
+        if woke {
+            sched::make_ready(caller, true);
+        }
     }
 }
 
