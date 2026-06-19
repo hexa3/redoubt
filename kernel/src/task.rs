@@ -53,6 +53,11 @@ pub enum TaskState {
         endpoint: u64,
         deadline: u64,
     },
+    /// waiting in sys_wait for any child (`None`) or one specific
+    /// child.
+    BlockedWait {
+        child: Option<usize>,
+    },
     /// waiting in sys_sleep until the deadline tick
     BlockedSleep {
         until: u64,
@@ -487,4 +492,27 @@ pub fn drain_reaper() {
     for p in drained {
         reclaim(p);
     }
+}
+
+/// reap a zombie child right now (sys_wait path), returns its exit code.
+/// the caller runs on the parent's stack.
+pub fn reap_zombie(tid: usize) -> Option<u64> {
+    let snap = with_tasks(|ts| {
+        let pos = ts.iter().position(|t| t.id == tid)?;
+        let code = match ts[pos].state {
+            TaskState::Zombie { code } => code,
+            _ => return None,
+        };
+        let t = &ts[pos];
+        let p = PendingReap {
+            cr3: t.cr3,
+            kstack_base_va: t.kstack_base_va,
+            kstack_frames_base: t.kstack_frames_base,
+        };
+        ts.remove(pos);
+        Some((code, p))
+    })?;
+    let (code, p) = snap;
+    reclaim(p);
+    Some(code)
 }

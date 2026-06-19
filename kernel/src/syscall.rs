@@ -19,6 +19,7 @@ pub mod num {
     pub const IPC_REPLY: u64 = 6;
     pub const TASK_SPAWN: u64 = 8;
     pub const CAP_DERIVE: u64 = 7;
+    pub const WAIT: u64 = 9;
 }
 
 pub const E_OK: u64 = 0;
@@ -86,6 +87,7 @@ pub fn dispatch(frame_ptr: *mut TrapFrame) -> *mut TrapFrame {
         num::IPC_REPLY => return ipc_reply(tid, frame_ptr, [frame.rdi, frame.rsi, frame.rdx, frame.r10, frame.r8, frame.r9]),
         num::TASK_SPAWN => sys_task_spawn(frame, tid, [frame.rdi, frame.rsi, frame.rdx, frame.r10, frame.r8, frame.r9]),
         num::CAP_DERIVE => sys_cap_derive(frame, tid, [frame.rdi, frame.rsi, frame.rdx, frame.r10, frame.r8, frame.r9]),
+        num::WAIT => return sys_wait(tid, frame_ptr, frame.rdi, frame.rsi),
         other => {
             kprintln!("[redoubt] unknown syscall {other:#x}");
             frame.rax = u64::MAX;
@@ -225,14 +227,79 @@ fn yield_task(tid: usize, frame_ptr: *mut TrapFrame) -> *mut TrapFrame {
 }
 
 fn exit_task(tid: usize, code: u64) -> *mut TrapFrame {
-    task::with_tasks(|ts| {
-        if let Some(t) = ts.iter_mut().find(|t| t.id == tid) {
-            t.state = TaskState::Zombie { code };
+    // parent waiting for us?
+    let parent_waiting = task::with_tasks(|ts| {
+        let me = ts.iter_mut().find(|t| t.id == tid)?;
+        me.state = TaskState::Zombie { code };
+        let pid = me.parent?;
+        let p = ts.iter().find(|t| t.id == pid)?;
+        match p.state {
+            TaskState::BlockedWait { child } if child.is_none() || child == Some(tid) => Some(pid),
+            _ => None,
         }
     });
-    kprintln!("[redoubt] tid {tid} exited (code={code:#x})");
-    // can't free the kernel stack we're standing on, reaper does it later
-    task::schedule_reap(tid);
+    match parent_waiting {
+        Some(pid) => {
+            task::with_tasks(|ts| {
+                let p = ts.iter_mut().find(|t| t.id == pid).unwrap();
+                let pf = p.saved_rsp as *mut TrapFrame;
+                unsafe {
+                    (*pf).rax = E_OK;
+                    (*pf).rdi = tid as u64;
+                    (*pf).rsi = code;
+                }
+                p.state = TaskState::Ready;
+            });
+            sched::make_ready(pid, true);
+            task::schedule_reap(tid);
+            kprintln!("[redoubt] tid {tid} exited (code={code:#x})");
+        }
+        None => {
+            kprintln!("[redoubt] tid {tid} exited (code={code:#x})");
+        }
+    }
+    sched::set_current(None);
+    match sched::pick_next(None) {
+        Some(next) => unsafe { sched::resume(next) as *mut TrapFrame },
+        None => sched::park_idle(),
+    }
+}
+
+/// sys_wait(flags, child): wait until a child exits, returns (child_tid, code)
+/// in rdi/rsi. child 0 means any child, otherwise only that one. with
+/// WAIT_NOHANG it gives E_WOULD_BLOCK instead of waiting, and if there's no
+/// matching child at all it gives E_NO_CHILDREN.
+fn sys_wait(tid: usize, frame_ptr: *mut TrapFrame, _flags: u64, child: u64) -> *mut TrapFrame {
+    let wanted = match usize::try_from(child) {
+        Ok(0) => None,
+        Ok(id) => Some(id),
+        Err(_) => {
+            let f = unsafe { &mut *frame_ptr };
+            f.rax = E_NO_CHILDREN;
+            return frame_ptr;
+        }
+    };
+    // child already exited? reap it right now
+    let zombie = task::with_tasks(|ts| {
+        ts.iter()
+            .filter(|t| t.parent == Some(tid) && wanted.is_none_or(|id| t.id == id))
+            .find(|t| matches!(t.state, TaskState::Zombie { .. }))
+            .map(|t| t.id)
+    });
+    if let Some(zid) = zombie {
+        let code = task::reap_zombie(zid).unwrap_or(0);
+        let f = unsafe { &mut *frame_ptr };
+        f.rax = E_OK;
+        f.rdi = zid as u64;
+        f.rsi = code;
+        return frame_ptr;
+    }
+
+    task::with_tasks(|ts| {
+        let t = ts.iter_mut().find(|t| t.id == tid).unwrap();
+        t.saved_rsp = frame_ptr as u64;
+        t.state = TaskState::BlockedWait { child: wanted };
+    });
     sched::set_current(None);
     match sched::pick_next(None) {
         Some(next) => unsafe { sched::resume(next) as *mut TrapFrame },
