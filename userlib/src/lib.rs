@@ -17,6 +17,7 @@ pub mod sys {
     pub const SYS_IPC_REPLY: u64 = 6;
     pub const SYS_TASK_SPAWN: u64 = 8;
     pub const SYS_CAP_DERIVE: u64 = 7;
+    pub const SYS_WAIT: u64 = 9;
 
     /// all the registers a syscall gives back (blocking calls get woken with
     /// reply data put in the argument registers).
@@ -283,6 +284,27 @@ pub fn spawn(elf: &[u8], grants: &[(CapSlot, u64)]) -> Result<u64, u64> {
     };
     if r.rax == 0 {
         Ok(r.a0)
+    } else {
+        Err(r.rax)
+    }
+}
+
+/// wait until any child exits, reaps it
+/// returns (child_tid, exit_code) or errno (6 = no children)
+pub fn wait() -> Result<(u64, u64), u64> {
+    let r = unsafe { sys::raw_full(sys::SYS_WAIT, 0, 0, 0, 0, 0, 0) };
+    if r.rax == 0 {
+        Ok((r.a0, r.a1))
+    } else {
+        Err(r.rax)
+    }
+}
+
+/// wait until this exact child exits, then reap it
+pub fn wait_for(tid: u64) -> Result<(u64, u64), u64> {
+    let r = unsafe { sys::raw_full(sys::SYS_WAIT, 0, tid, 0, 0, 0, 0) };
+    if r.rax == 0 {
+        Ok((r.a0, r.a1))
     } else {
         Err(r.rax)
     }

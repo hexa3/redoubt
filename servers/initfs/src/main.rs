@@ -35,6 +35,12 @@ fn main() -> ! {
             push_num(&mut s, t);
             s.push(b'\n');
             let _ = x.call(msg::pack(&s));
+            if let Ok((_, code)) = redoubt_userlib::wait_for(t) {
+                let mut s: alloc::vec::Vec<u8> = b"initfs: hello exited ".to_vec();
+                push_num(&mut s, code);
+                s.push(b'\n');
+                let _ = x.call(msg::pack(&s));
+            }
         }
         Err(e) => {
             let mut s: alloc::vec::Vec<u8> = b"initfs: spawn failed ".to_vec();
