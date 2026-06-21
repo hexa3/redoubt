@@ -21,6 +21,7 @@ pub mod num {
     pub const CAP_DERIVE: u64 = 7;
     pub const WAIT: u64 = 9;
     pub const KILL: u64 = 16;
+    pub const STATS: u64 = 13;
 }
 
 /// SYS_WAIT flags
@@ -99,6 +100,7 @@ pub fn dispatch(frame_ptr: *mut TrapFrame) -> *mut TrapFrame {
         num::CAP_DERIVE => sys_cap_derive(frame, tid, [frame.rdi, frame.rsi, frame.rdx, frame.r10, frame.r8, frame.r9]),
         num::WAIT => return sys_wait(tid, frame_ptr, frame.rdi, frame.rsi),
         num::KILL => return sys_kill(frame_ptr, tid, frame.rdi),
+        num::STATS => sys_stats(frame, tid, frame.rdi, frame.rsi as usize),
         other => {
             kprintln!("[redoubt] unknown syscall {other:#x}");
             frame.rax = u64::MAX;
@@ -891,6 +893,43 @@ fn sys_set_name(frame: &mut TrapFrame, tid: usize, buf: u64, len: usize) {
             t.set_name(name);
         }
     });
+    frame.rax = E_OK;
+}
+
+/// SYS_STATS(buf): write a fixed layout stats record
+#[repr(C)]
+struct SysStats {
+    magic: u32,
+    tick_hz: u32,
+    ticks: u64,
+    frames_used: u64,
+    frames_total: u64,
+    my_pages: u64,
+    ntasks: u32,
+}
+
+fn sys_stats(frame: &mut TrapFrame, tid: usize, buf: u64, len: usize) {
+    let need = core::mem::size_of::<SysStats>();
+    if len < need {
+        frame.rax = E_BAD_ARG;
+        return;
+    }
+    let my_pages = task::with_tasks(|ts| {
+        ts.iter()
+            .find(|t| t.id == tid)
+            .map(|t| t.pages)
+            .unwrap_or(0)
+    });
+    let stats = SysStats {
+        magic: 0x5244_4254, // "RDBT"
+        tick_hz: 100,
+        ticks: crate::interrupts::ticks(),
+        frames_used: crate::frame::stats().0,
+        frames_total: crate::frame::stats().1,
+        my_pages,
+        ntasks: task::with_tasks(|ts| ts.len() as u32),
+    };
+    unsafe { *(buf as *mut SysStats) = stats };
     frame.rax = E_OK;
 }
 

@@ -19,6 +19,7 @@ pub mod sys {
     pub const SYS_CAP_DERIVE: u64 = 7;
     pub const SYS_WAIT: u64 = 9;
     pub const SYS_KILL: u64 = 16;
+    pub const SYS_STATS: u64 = 13;
 
     /// all the registers a syscall gives back (blocking calls get woken with
     /// reply data put in the argument registers).
@@ -331,6 +332,58 @@ pub fn set_name(name: &str) -> bool {
         )
     };
     r.rax == 0
+}
+
+#[repr(C)]
+#[derive(Debug, Clone, Copy)]
+pub struct SysStats {
+    pub magic: u32,
+    pub tick_hz: u32,
+    pub ticks: u64,
+    pub frames_used: u64,
+    pub frames_total: u64,
+    pub my_pages: u64,
+    pub ntasks: u32,
+}
+
+pub const SYS_STATS_MAGIC: u32 = 0x5244_4254;
+
+/// stats for the whole system + this task
+pub fn stats() -> Result<SysStats, u64> {
+    let mut st = SysStats {
+        magic: 0,
+        tick_hz: 0,
+        ticks: 0,
+        frames_used: 0,
+        frames_total: 0,
+        my_pages: 0,
+        ntasks: 0,
+    };
+    let bytes = unsafe {
+        core::slice::from_raw_parts_mut(
+            (&mut st as *mut SysStats) as *mut u8,
+            core::mem::size_of::<SysStats>(),
+        )
+    };
+    let r = unsafe {
+        sys::raw_full(
+            sys::SYS_STATS,
+            bytes.as_ptr() as u64,
+            bytes.len() as u64,
+            0,
+            0,
+            0,
+            0,
+        )
+    };
+    if r.rax == 0 && st.magic == SYS_STATS_MAGIC {
+        Ok(st)
+    } else if r.rax == 0 {
+        // kernel wrote something else, don't trust it
+        Err(u64::MAX)
+    } else {
+        Err(r.rax)
+    }
 }
 
 /// sleep for at least `ticks` timer ticks. wakes with E_OK
