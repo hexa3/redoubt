@@ -82,6 +82,19 @@ impl Drive {
         Ok(())
     }
 
+    fn setup_lba48(&self, lba: u64, count: u16) -> Result<(), AtaError> {
+        self.select();
+        self.p_out(2, (count >> 8) as u8); // sector count high
+        self.p_out(3, (lba >> 24) as u8);
+        self.p_out(4, (lba >> 32) as u8);
+        self.p_out(5, (lba >> 40) as u8);
+        self.p_out(2, (count & 0xff) as u8); // sector count low
+        self.p_out(3, lba as u8);
+        self.p_out(4, (lba >> 8) as u8);
+        self.p_out(5, (lba >> 16) as u8);
+        Ok(())
+    }
+
     fn identify(bus_io: u16, bus_ctrl: u16, slave: bool) -> Option<Drive> {
         let d = Drive {
             io: bus_io,
@@ -128,6 +141,28 @@ impl Drive {
         Some(Drive { sectors: lba48, ..d })
     }
 
+    fn read_sectors(&self, lba: u64, count: u16, buf: &mut [u8]) -> Result<(), AtaError> {
+        self.setup_lba48(lba, count)?;
+        // todo: pio, one word at a time. dma would be a lot faster
+        self.p_out(7, 0x24); // READ SECTORS EXT
+
+        for s in 0..count as usize {
+            self.wait_not_busy()?;
+            let st = self.p_in(7);
+            if st & SR_ERR != 0 || st & SR_DRQ == 0 {
+                return Err(AtaError::DeviceError);
+            }
+            for w in 0..256usize {
+                let v = self.p_in16();
+                let off = s * 512 + w * 2;
+                buf[off] = v as u8;
+                buf[off + 1] = (v >> 8) as u8;
+            }
+            self.io_delay();
+        }
+        Ok(())
+    }
+
 }
 
 use spin::Mutex;
@@ -165,6 +200,37 @@ pub fn init() -> usize {
     let pm = probe_bus(0x1F0, 0x3F6, &PRIMARY_DRIVE);
     let sm = probe_bus(0x170, 0x376, &SECONDARY_DRIVE);
     pm + sm
+}
+
+/// disks: 0 = boot image (primary), 1 = second disk (secondary)
+fn with_drive<R>(idx: u64, f: impl FnOnce(&Drive) -> R, none: R) -> R {
+    let guard = if idx == 0 {
+        PRIMARY_DRIVE.lock()
+    } else if idx == 1 {
+        SECONDARY_DRIVE.lock()
+    } else {
+        return none;
+    };
+    match &*guard {
+        Some(d) => f(d),
+        None => none,
+    }
+}
+
+pub fn drive_present(idx: u64) -> bool {
+    with_drive(idx, |_| true, false)
+}
+
+pub fn drive_sectors(idx: u64) -> u64 {
+    with_drive(idx, |d| d.sectors, 0)
+}
+
+pub fn read_sectors(idx: u64, lba: u64, count: u16, buf: &mut [u8]) -> Result<(), AtaError> {
+    with_drive(
+        idx,
+        |d| d.read_sectors(lba, count, buf),
+        Err(AtaError::NoDrive),
+    )
 }
 
 /// reboot with the 8042 keyboard controller reset line. qemu does it
