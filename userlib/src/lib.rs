@@ -335,6 +335,27 @@ pub fn input_read(buf: &mut [u8]) -> Result<usize, u64> {
     }
 }
 
+/// keyboard check that doesn't wait, for servers. Ok(n) with n >= 0
+/// bytes copied, Err(E_WOULD_BLOCK) means the queue was empty
+pub fn input_try_read(buf: &mut [u8]) -> Result<usize, u64> {
+    let r = unsafe {
+        sys::raw_full(
+            sys::SYS_INPUT_READ,
+            buf.as_mut_ptr() as u64,
+            buf.len() as u64,
+            1, // NOHANG
+            0,
+            0,
+            0,
+        )
+    };
+    if r.rax != u64::MAX && r.rax <= buf.len() as u64 && r.rax != 9 {
+        Ok(r.rax as usize)
+    } else {
+        Err(r.rax)
+    }
+}
+
 /// system tick count (100 Hz), only goes up
 pub fn ticks() -> u64 {
     unsafe { sys::raw_full(sys::SYS_TICKS, 0, 0, 0, 0, 0, 0).rax }

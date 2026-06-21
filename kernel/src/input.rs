@@ -260,6 +260,27 @@ pub fn request_read(tid: usize, cr3: x86_64::PhysAddr, buf: u64, len: usize) -> 
     ReadOutcome::Served(written)
 }
 
+/// read that doesn't block, for servers that juggle stuff: copies whatever is queued
+/// (maybe nothing) and never makes the caller wait.
+pub fn try_read(cr3: x86_64::PhysAddr, buf: u64, len: usize) -> Option<usize> {
+    if len == 0 || !crate::task::user_range_valid(buf, len) {
+        return Some(0);
+    }
+    let mut q = QUEUE.lock();
+    let mut written = 0usize;
+    while written < len {
+        let Some(b) = q.front().copied() else { break };
+        let Some(pa) = crate::paging::translate(cr3, x86_64::VirtAddr::new(buf + written as u64))
+        else {
+            break;
+        };
+        unsafe { (crate::paging::phys_to_virt(pa).as_u64() as *mut u8).write(b) };
+        q.pop_front();
+        written += 1;
+    }
+    Some(written)
+}
+
 /// Bytes waiting
 pub fn pending() -> usize {
     QUEUE.lock().len()
