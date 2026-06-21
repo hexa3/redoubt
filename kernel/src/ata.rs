@@ -21,7 +21,6 @@ const SPIN_IDENTIFY: usize = 5_000_000;
 
 const SPIN_DATA: usize = 20_000_000;
 
-#[allow(dead_code)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AtaError {
     NoDrive,
@@ -141,6 +140,13 @@ impl Drive {
         Some(Drive { sectors: lba48, ..d })
     }
 
+    fn flush(&self) -> Result<(), AtaError> {
+        // 0xEA is CACHE FLUSH EXT. 0xE7 is the old 28 bit one;
+        // qemu takes both, real lba48 disks need the EXT one
+        self.p_out(7, 0xE7);
+        self.wait_not_busy()
+    }
+
     fn read_sectors(&self, lba: u64, count: u16, buf: &mut [u8]) -> Result<(), AtaError> {
         self.setup_lba48(lba, count)?;
         // todo: pio, one word at a time. dma would be a lot faster
@@ -163,6 +169,25 @@ impl Drive {
         Ok(())
     }
 
+    fn write_sectors(&self, lba: u64, count: u16, buf: &[u8]) -> Result<(), AtaError> {
+        self.setup_lba48(lba, count)?;
+        self.p_out(7, 0x34); // WRITE SECTORS EXT
+
+        for s in 0..count as usize {
+            self.wait_not_busy()?;
+            let st = self.p_in(7);
+            if st & SR_ERR != 0 || st & SR_DRQ == 0 {
+                return Err(AtaError::DeviceError);
+            }
+            for w in 0..256usize {
+                let off = s * 512 + w * 2;
+                let v = buf[off] as u16 | ((buf[off + 1] as u16) << 8);
+                self.p_out16(v);
+            }
+            self.io_delay();
+        }
+        self.flush()
+    }
 }
 
 use spin::Mutex;
@@ -229,6 +254,14 @@ pub fn read_sectors(idx: u64, lba: u64, count: u16, buf: &mut [u8]) -> Result<()
     with_drive(
         idx,
         |d| d.read_sectors(lba, count, buf),
+        Err(AtaError::NoDrive),
+    )
+}
+
+pub fn write_sectors(idx: u64, lba: u64, count: u16, buf: &[u8]) -> Result<(), AtaError> {
+    with_drive(
+        idx,
+        |d| d.write_sectors(lba, count, buf),
         Err(AtaError::NoDrive),
     )
 }
