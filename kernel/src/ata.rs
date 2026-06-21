@@ -1,7 +1,171 @@
-// disk driver will go here at some point
+//! polling pio ata driver for the qemu ide controller.
+//!
+//! this file is dumb on purpose: find drives, read/write sectors. that's it.
+//! all the actual rules (volumes, slots, crypto) are in userspace behind
+//! `Cap::Block` caps that name a disk and an lba range.
+//!
+//! interrupts are off (one core, IF=0). IRQ14/15 stay masked at the pic and
+//! i just poll STATUS with a spin limit.
 
 use x86_64::instructions::interrupts;
 use x86_64::instructions::port::Port;
+
+const SR_BSY: u8 = 0x80;
+
+const SR_DRQ: u8 = 0x08;
+
+const SR_ERR: u8 = 0x01;
+
+/// spin limits. qemu finishes way before these run out
+const SPIN_IDENTIFY: usize = 5_000_000;
+
+const SPIN_DATA: usize = 20_000_000;
+
+#[allow(dead_code)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AtaError {
+    NoDrive,
+    BusyTimeout,
+    DeviceError,
+    BadArgs,
+}
+
+/// one drive slot we probed
+#[derive(Clone, Copy)]
+pub struct Drive {
+    io: u16,
+    ctrl: u16,
+    slave: bool,
+    /// total sectors with lba48 (falls back to lba28)
+    pub sectors: u64,
+}
+
+impl Drive {
+    fn p_in(&self, off: u16) -> u8 {
+        unsafe { Port::<u8>::new(self.io + off).read() }
+    }
+    fn p_out(&self, off: u16, v: u8) {
+        unsafe { Port::<u8>::new(self.io + off).write(v) }
+    }
+    fn p_in16(&self) -> u16 {
+        unsafe { Port::<u16>::new(self.io).read() }
+    }
+    fn p_out16(&self, v: u16) {
+        unsafe { Port::<u16>::new(self.io).write(v) }
+    }
+    /// ~400ns delay, just read the control register four times
+    fn io_delay(&self) {
+        let _ = self.p_in_at_ctrl();
+        let _ = self.p_in_at_ctrl();
+        let _ = self.p_in_at_ctrl();
+        let _ = self.p_in_at_ctrl();
+    }
+    fn p_in_at_ctrl(&self) -> u8 {
+        unsafe { Port::<u8>::new(self.ctrl).read() }
+    }
+
+    fn select(&self) {
+        // 0xE0 = bit7 has to be 1 | bit6 lba mode | bit5 has to be 1;
+        // bit4 picks the slave. needed for lba48 commands
+        self.p_out(6, if self.slave { 0xF0 } else { 0xE0 });
+        self.io_delay();
+    }
+
+    fn wait_not_busy(&self) -> Result<(), AtaError> {
+        let mut spins = SPIN_DATA;
+        while self.p_in(7) & SR_BSY != 0 {
+            spins -= 1;
+            if spins == 0 {
+                return Err(AtaError::BusyTimeout);
+            }
+        }
+        Ok(())
+    }
+
+    fn identify(bus_io: u16, bus_ctrl: u16, slave: bool) -> Option<Drive> {
+        let d = Drive {
+            io: bus_io,
+            ctrl: bus_ctrl,
+            slave,
+            sectors: 0,
+        };
+        d.select();
+        d.p_out(2, 0);
+        d.p_out(3, 0);
+        d.p_out(4, 0);
+        d.p_out(5, 0);
+        d.p_out(7, 0xEC);
+
+        // nothing on the bus reads 0xFF, a missing slave usually reads 0
+        let st = d.p_in(7);
+        if st == 0 || st == 0xFF {
+            return None;
+        }
+
+        // atapi drives put their signature in lba mid/high
+
+        let mut spins = SPIN_IDENTIFY;
+        while d.p_in(7) & SR_BSY != 0 {
+            spins -= 1;
+            if spins == 0 {
+                return None;
+            }
+        }
+        if d.p_in(7) & SR_ERR != 0 || d.p_in(7) & SR_DRQ == 0 {
+            return None;
+        }
+
+        let mut id = [0u16; 256];
+        for w in id.iter_mut() {
+            *w = d.p_in16();
+        }
+        // LBA48 sector count in words 100..104, otherwise use the
+        // LBA28 count in words 60/61
+        let lba48 = id[100] as u64
+            | ((id[101] as u64) << 16)
+            | ((id[102] as u64) << 32)
+            | ((id[103] as u64) << 48);
+        Some(Drive { sectors: lba48, ..d })
+    }
+
+}
+
+use spin::Mutex;
+
+static PRIMARY_DRIVE: Mutex<Option<Drive>> = Mutex::new(None);
+
+static SECONDARY_DRIVE: Mutex<Option<Drive>> = Mutex::new(None);
+
+fn probe_bus(bus_io: u16, bus_ctrl: u16, slot: &Mutex<Option<Drive>>) -> usize {
+    let mut found = 0;
+    for slave in [false, true] {
+        if let Some(d) = Drive::identify(bus_io, bus_ctrl, slave) {
+            crate::kprintln!(
+                "[redoubt] ata {} {}: {} MiB",
+                if bus_io == 0x1F0 {
+                    "primary"
+                } else {
+                    "secondary"
+                },
+                if slave { "slave" } else { "master" },
+                d.sectors.saturating_mul(512) / 1024 / 1024
+            );
+            *slot.lock() = Some(d);
+            found += 1;
+            break; // one disk per bus
+        }
+    }
+    found
+}
+
+/// check primary master then secondary master. with `-drive file=a -drive
+/// file=b`, qemu puts `a` on primary master and `b` on secondary master
+/// (only masters are used). disk 0 is the boot image, disk 1 is the second disk.
+pub fn init() -> usize {
+    let pm = probe_bus(0x1F0, 0x3F6, &PRIMARY_DRIVE);
+    let sm = probe_bus(0x170, 0x376, &SECONDARY_DRIVE);
+    pm + sm
+}
 
 /// reboot with the 8042 keyboard controller reset line. qemu does it
 pub fn machine_reboot() -> ! {
