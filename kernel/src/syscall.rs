@@ -22,6 +22,7 @@ pub mod num {
     pub const WAIT: u64 = 9;
     pub const KILL: u64 = 16;
     pub const STATS: u64 = 13;
+    pub const REBOOT: u64 = 14;
 }
 
 /// SYS_WAIT flags
@@ -101,6 +102,9 @@ pub fn dispatch(frame_ptr: *mut TrapFrame) -> *mut TrapFrame {
         num::WAIT => return sys_wait(tid, frame_ptr, frame.rdi, frame.rsi),
         num::KILL => return sys_kill(frame_ptr, tid, frame.rdi),
         num::STATS => sys_stats(frame, tid, frame.rdi, frame.rsi as usize),
+        num::REBOOT => {
+            crate::ata::machine_reboot()
+        }
         other => {
             kprintln!("[redoubt] unknown syscall {other:#x}");
             frame.rax = u64::MAX;

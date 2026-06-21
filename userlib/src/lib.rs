@@ -20,6 +20,7 @@ pub mod sys {
     pub const SYS_WAIT: u64 = 9;
     pub const SYS_KILL: u64 = 16;
     pub const SYS_STATS: u64 = 13;
+    pub const SYS_REBOOT: u64 = 14;
 
     /// all the registers a syscall gives back (blocking calls get woken with
     /// reply data put in the argument registers).
@@ -383,6 +384,13 @@ pub fn stats() -> Result<SysStats, u64> {
         Err(u64::MAX)
     } else {
         Err(r.rax)
+    }
+}
+
+/// reboot the machine (updates end here)
+pub fn reboot() -> ! {
+    loop {
+        unsafe { sys::raw_full(sys::SYS_REBOOT, 0, 0, 0, 0, 0, 0) };
     }
 }
 

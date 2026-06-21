@@ -4,6 +4,7 @@
 
 extern crate alloc;
 
+mod ata;
 mod caps;
 mod console;
 mod fbcon;
