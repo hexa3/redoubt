@@ -24,6 +24,8 @@ pub mod num {
     pub const STATS: u64 = 13;
     pub const REBOOT: u64 = 14;
     pub const INPUT_READ: u64 = 10;
+    pub const BLOCK_READ: u64 = 17;
+    pub const BLOCK_WRITE: u64 = 18;
 }
 
 /// SYS_WAIT flags
@@ -45,6 +47,9 @@ pub const E_WOULD_BLOCK: u64 = 9;
 pub const E_TIMEDOUT: u64 = 10;
 
 const MAX_SPAWN_ELF: usize = 2 * 1024 * 1024;
+
+/// biggest block transfer one syscall can do (4 KiB)
+const MAX_BLOCK_SECTORS: u16 = 8;
 
 /// one ipc endpoint: synchronous handoff with one reply slot
 pub struct Endpoint {
@@ -107,6 +112,8 @@ pub fn dispatch(frame_ptr: *mut TrapFrame) -> *mut TrapFrame {
             crate::ata::machine_reboot()
         }
         num::INPUT_READ => return sys_input_read(tid, frame_ptr, [frame.rdi, frame.rsi, frame.rdx, frame.r10, frame.r8, frame.r9]),
+        num::BLOCK_READ => return block_io(frame_ptr, tid, [frame.rdi, frame.rsi, frame.rdx, frame.r10, frame.r8, frame.r9], false),
+        num::BLOCK_WRITE => return block_io(frame_ptr, tid, [frame.rdi, frame.rsi, frame.rdx, frame.r10, frame.r8, frame.r9], true),
         other => {
             kprintln!("[redoubt] unknown syscall {other:#x}");
             frame.rax = u64::MAX;
@@ -1043,5 +1050,154 @@ fn sys_kill(frame_ptr: *mut TrapFrame, tid: usize, victim: u64) -> *mut TrapFram
     terminate_lifecycle(victim, 0x200);
     let f = unsafe { &mut *frame_ptr };
     f.rax = E_OK;
+    frame_ptr
+}
+
+/// check that `slot` has a Cap::Block covering `[lba, lba+count)`.
+/// the range is relative to the cap's own start, same as how memory caps
+/// address their window.
+fn check_block_cap(
+    tid: usize,
+    slot: u64,
+    disk: u64,
+    lba: u64,
+    count: u64,
+    need: u64,
+) -> Result<(), u64> {
+    let state = task::with_tasks(|ts| {
+        let Some(t) = ts.iter_mut().find(|t| t.id == tid) else {
+            return E_CAP_MISSING;
+        };
+        match t.caps.get(slot as usize) {
+            None | Some(None) => E_CAP_MISSING,
+            Some(Some(crate::caps::Cap::Block { .. })) => match t.caps[slot as usize] {
+                Some(crate::caps::Cap::Block {
+                    disk: d,
+                    lba_start: _,
+                    lbas,
+                    rights,
+                }) => {
+                    let end = match lba.checked_add(count) {
+                        Some(e) => e,
+                        None => return E_BAD_ARG,
+                    };
+                    let covers = d == disk && end <= lbas;
+                    if !covers {
+                        E_CAP_DENIED
+                    } else if rights & need != need {
+                        E_CAP_DENIED
+                    } else {
+                        E_OK
+                    }
+                }
+                _ => unreachable!(),
+            },
+            _ => E_CAP_DENIED,
+        }
+    });
+    Ok(state).and_then(|s| if s == E_OK { Ok(()) } else { Err(s) })
+}
+
+/// SYS_BLOCK_READ/WRITE(cap_slot, rel_lba, count, buf)
+fn block_io(frame_ptr: *mut TrapFrame, tid: usize, a: [u64; 6], write: bool) -> *mut TrapFrame {
+    let slot = a[0];
+    let rel_lba = a[1];
+    let count = match u16::try_from(a[2]) {
+        Ok(count) => count,
+        Err(_) => {
+            let f = unsafe { &mut *frame_ptr };
+            f.rax = E_BAD_ARG;
+            return frame_ptr;
+        }
+    };
+    let buf = a[3];
+
+    if count == 0 || count > MAX_BLOCK_SECTORS {
+        let f = unsafe { &mut *frame_ptr };
+        f.rax = E_BAD_ARG;
+        return frame_ptr;
+    }
+    let bytes = count as usize * 512;
+
+    // which disk does the caller mean? take it from the cap, not from the
+    // arguments.
+    let cap_located: Option<(u64, u64)> = task::with_tasks(|ts| {
+        ts.iter()
+            .find(|t| t.id == tid)
+            .and_then(|t| match t.caps.get(slot as usize) {
+                Some(Some(crate::caps::Cap::Block {
+                    disk, lba_start, ..
+                })) => Some((*disk, *lba_start)),
+                _ => None,
+            })
+    });
+    let Some((disk, cap_base)) = cap_located else {
+        let f = unsafe { &mut *frame_ptr };
+        f.rax = if task::with_tasks(|ts| {
+            matches!(
+                ts.iter()
+                    .find(|t| t.id == tid)
+                    .map(|t| t.caps.get(slot as usize)),
+                Some(None) | None
+            )
+        }) {
+            E_CAP_MISSING
+        } else {
+            E_CAP_DENIED
+        };
+        return frame_ptr;
+    };
+
+    let need = if write { caps::R_WRITE } else { caps::R_READ };
+    if let Err(e) = check_block_cap(tid, slot, disk, rel_lba, count as u64, need) {
+        let f = unsafe { &mut *frame_ptr };
+        f.rax = e;
+        return frame_ptr;
+    }
+
+    let _ = cap_base;
+    let lba = rel_lba;
+
+    let cr3 = current_cr3();
+    let mut sector_buf = [0u8; MAX_BLOCK_SECTORS as usize * 512];
+    if write {
+        if !task::user_range_valid(buf, bytes) {
+            let f = unsafe { &mut *frame_ptr };
+            f.rax = E_BAD_ARG;
+            return frame_ptr;
+        }
+        let Some(data) = copy_from_user(cr3, buf, bytes) else {
+            let f = unsafe { &mut *frame_ptr };
+            f.rax = E_BAD_ARG;
+            return frame_ptr;
+        };
+        sector_buf[..bytes].copy_from_slice(&data);
+        match crate::ata::write_sectors(disk, lba, count, &sector_buf[..bytes]) {
+            Ok(()) => {
+                let f = unsafe { &mut *frame_ptr };
+                f.rax = E_OK;
+            }
+            Err(_) => {
+                let f = unsafe { &mut *frame_ptr };
+                f.rax = E_BAD_ARG;
+            }
+        }
+    } else {
+        match crate::ata::read_sectors(disk, lba, count, &mut sector_buf[..bytes]) {
+            Ok(()) => {
+                if copy_to_user(cr3, buf, &sector_buf[..bytes]) {
+                    let f = unsafe { &mut *frame_ptr };
+                    f.rax = E_OK;
+                } else {
+                    let f = unsafe { &mut *frame_ptr };
+                    f.rax = E_BAD_ARG;
+                }
+            }
+            Err(_) => {
+                let f = unsafe { &mut *frame_ptr };
+                f.rax = E_BAD_ARG;
+            }
+        }
+    }
     frame_ptr
 }
