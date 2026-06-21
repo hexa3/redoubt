@@ -168,27 +168,47 @@ FAULT_STUB fault_stub_cp, 21, 1
 );
 
 extern "sysv64" {
+    // the global_asm stubs above use these, rustc can't see that
+    #[allow(dead_code)]
     fn handle_trap(frame: *mut TrapFrame, vector: u64) -> *mut TrapFrame;
+    #[allow(dead_code)]
     fn trap_stub_timer();
+    #[allow(dead_code)]
     fn trap_stub_syscall();
+    #[allow(dead_code)]
     fn fault_stub_de();
+    #[allow(dead_code)]
     fn fault_stub_bp();
+    #[allow(dead_code)]
     fn fault_stub_of();
+    #[allow(dead_code)]
     fn fault_stub_br();
+    #[allow(dead_code)]
     fn fault_stub_ud();
+    #[allow(dead_code)]
     fn fault_stub_nm();
+    #[allow(dead_code)]
     fn fault_stub_ts();
+    #[allow(dead_code)]
     fn fault_stub_np();
+    #[allow(dead_code)]
     fn fault_stub_ss();
+    #[allow(dead_code)]
     fn fault_stub_gp();
+    #[allow(dead_code)]
     fn fault_stub_pf();
+    #[allow(dead_code)]
     fn fault_stub_mf();
+    #[allow(dead_code)]
     fn fault_stub_ac();
+    #[allow(dead_code)]
     fn fault_stub_xm();
+    #[allow(dead_code)]
     fn fault_stub_cp();
 }
 
 /// address of the asm stubs, for setting up the idt with set_handler_addr
+/// (only called from rust, the cpu jumps into the stubs themselves)
 pub fn stub_addr_timer() -> u64 {
     trap_stub_timer as *const () as usize as u64
 }
