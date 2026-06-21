@@ -22,6 +22,8 @@ pub mod sys {
     pub const SYS_STATS: u64 = 13;
     pub const SYS_REBOOT: u64 = 14;
     pub const SYS_INPUT_READ: u64 = 10;
+    pub const SYS_BLOCK_READ: u64 = 17;
+    pub const SYS_BLOCK_WRITE: u64 = 18;
 
     /// all the registers a syscall gives back (blocking calls get woken with
     /// reply data put in the argument registers).
@@ -466,6 +468,49 @@ pub fn try_wait() -> Result<Option<(u64, u64)>, u64> {
         0 => Ok(Some((r.a0, r.a1))),
         9 => Ok(None), // E_WOULD_BLOCK
         e => Err(e),
+    }
+}
+
+/// read disk sectors through a block cap. max 8 sectors per call
+pub fn block_read(cap: CapSlot, lba: u64, count: u16, buf: &mut [u8]) -> Result<(), u64> {
+    let r = unsafe {
+        sys::raw_full(
+            sys::SYS_BLOCK_READ,
+            cap.0,
+            lba,
+            count as u64,
+            buf.as_ptr() as u64,
+            0,
+            0,
+        )
+    };
+    if r.rax == 0 {
+        Ok(())
+    } else {
+        Err(r.rax)
+    }
+}
+
+/// write disk sectors through a block cap. max 8 sectors per call
+pub fn block_write(cap: CapSlot, lba: u64, count: u16, buf: &[u8]) -> Result<(), u64> {
+    if buf.len() < count as usize * 512 || count > 8 || count == 0 {
+        return Err(5);
+    }
+    let r = unsafe {
+        sys::raw_full(
+            sys::SYS_BLOCK_WRITE,
+            cap.0,
+            lba,
+            count as u64,
+            buf.as_ptr() as u64,
+            0,
+            0,
+        )
+    };
+    if r.rax == 0 {
+        Ok(())
+    } else {
+        Err(r.rax)
     }
 }
 
