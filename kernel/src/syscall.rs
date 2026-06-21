@@ -395,10 +395,18 @@ fn abort_ipc_for_exiting_task(tid: usize) {
     }
 }
 
+/// sys_input_read(buf, len): take decoded keyboard bytes. if there's data
+/// it gets copied into the caller's buffer and rax = count. if the queue is
+/// empty the caller waits, and the keyboard interrupt fills its frame
+/// (rax = count) and marks it Ready when a key comes in. with flags bit0
+/// (NOHANG) it gets E_WOULD_BLOCK instead. bad args give E_BAD_ARG.
+pub const INPUT_NOHANG: u64 = 1;
+
 fn sys_input_read(tid: usize, frame_ptr: *mut TrapFrame, a: [u64; 6]) -> *mut TrapFrame {
     const MAX_READ: usize = 512;
     let buf = a[0];
     let len = (a[1] as usize).min(MAX_READ);
+    let flags = a[2];
     let cr3 = task::with_tasks(|ts| ts.iter().find(|t| t.id == tid).map(|t| t.cr3));
     let Some(cr3) = cr3 else {
         let f = unsafe { &mut *frame_ptr };
@@ -408,6 +416,19 @@ fn sys_input_read(tid: usize, frame_ptr: *mut TrapFrame, a: [u64; 6]) -> *mut Tr
 
     // wait if the queue is empty: request_read registers us as a waiter
     // and returns Parked without copying anything.
+    if flags & INPUT_NOHANG != 0 {
+        match crate::input::try_read(cr3, buf, len) {
+            Some(n) => {
+                let f = unsafe { &mut *frame_ptr };
+                f.rax = n as u64;
+            }
+            None => {
+                let f = unsafe { &mut *frame_ptr };
+                f.rax = E_WOULD_BLOCK;
+            }
+        }
+        return frame_ptr;
+    }
     match crate::input::request_read(tid, cr3, buf, len) {
         crate::input::ReadOutcome::Served(n) => {
             let f = unsafe { &mut *frame_ptr };
