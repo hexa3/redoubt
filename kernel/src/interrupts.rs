@@ -171,6 +171,8 @@ extern "x86-interrupt" fn spurious_irq15(_frame: InterruptStackFrame) {
     unsafe { PICS.lock().notify_end_of_interrupt(PIC_2_OFFSET + 7) };
 }
 
+/// ps/2 keyboard: read the scancode from port 0x60 and give it to the
+/// keyboard decoder. interrupts are already off here (that's how my kernel works).
 extern "x86-interrupt" fn keyboard_handler(_frame: InterruptStackFrame) {
     let sc = crate::serial::port_in(0x60);
     crate::input::on_scancode(sc);
@@ -194,26 +196,26 @@ fn pit_init(hz: u32) {
 pub fn init() {
     let idt = IDT.call_once(|| {
         let mut idt = InterruptDescriptorTable::new();
-        idt.breakpoint.set_handler_fn(breakpoint_handler);
         idt.divide_error.set_handler_fn(divide_error_handler);
         idt.invalid_opcode.set_handler_fn(invalid_opcode_handler);
-        idt.general_protection_fault
-            .set_handler_fn(general_protection_handler);
-        idt.page_fault.set_handler_fn(page_fault_handler);
+        idt.breakpoint.set_handler_fn(breakpoint_handler);
+        idt.overflow.set_handler_fn(overflow_handler);
+        idt.bound_range_exceeded.set_handler_fn(bound_range_handler);
+        idt.device_not_available
+            .set_handler_fn(device_not_available_handler);
         unsafe {
             idt.double_fault
                 .set_handler_fn(double_fault_handler)
                 .set_stack_index(gdt::DOUBLE_FAULT_IST as u16);
         }
-        idt.overflow.set_handler_fn(overflow_handler);
-        idt.bound_range_exceeded.set_handler_fn(bound_range_handler);
-        idt.device_not_available
-            .set_handler_fn(device_not_available_handler);
         idt.invalid_tss.set_handler_fn(invalid_tss_handler);
         idt.segment_not_present
             .set_handler_fn(segment_not_present_handler);
         idt.stack_segment_fault
             .set_handler_fn(stack_segment_handler);
+        idt.general_protection_fault
+            .set_handler_fn(general_protection_handler);
+        idt.page_fault.set_handler_fn(page_fault_handler);
         idt.x87_floating_point.set_handler_fn(x87_handler);
         idt.alignment_check.set_handler_fn(alignment_handler);
         idt.machine_check.set_handler_fn(machine_check_handler);
