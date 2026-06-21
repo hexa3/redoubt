@@ -21,6 +21,7 @@ pub mod sys {
     pub const SYS_KILL: u64 = 16;
     pub const SYS_STATS: u64 = 13;
     pub const SYS_REBOOT: u64 = 14;
+    pub const SYS_INPUT_READ: u64 = 10;
 
     /// all the registers a syscall gives back (blocking calls get woken with
     /// reply data put in the argument registers).
@@ -308,6 +309,27 @@ pub fn wait_for(tid: u64) -> Result<(u64, u64), u64> {
     let r = unsafe { sys::raw_full(sys::SYS_WAIT, 0, tid, 0, 0, 0, 0) };
     if r.rax == 0 {
         Ok((r.a0, r.a1))
+    } else {
+        Err(r.rax)
+    }
+}
+
+/// wait until there's at least one keyboard byte, fills `buf` with
+/// up to buf.len() decoded bytes. returns how many bytes it actually wrote.
+pub fn input_read(buf: &mut [u8]) -> Result<usize, u64> {
+    let r = unsafe {
+        sys::raw_full(
+            sys::SYS_INPUT_READ,
+            buf.as_mut_ptr() as u64,
+            buf.len() as u64,
+            0,
+            0,
+            0,
+            0,
+        )
+    };
+    if r.rax <= buf.len() as u64 {
+        Ok(r.rax as usize)
     } else {
         Err(r.rax)
     }
