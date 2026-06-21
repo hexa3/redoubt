@@ -20,6 +20,19 @@ static EXTENDED: AtomicBool = AtomicBool::new(false);
 const KEY_UP: u8 = 0x80;
 const KEY_DOWN: u8 = 0x81;
 
+/// a task waiting in SYS_INPUT_READ with the buffer to fill
+struct Waiter {
+    tid: usize,
+    /// where it goes in user space
+    buf: u64,
+    /// how big the buffer is
+    len: usize,
+    /// reader's address space (to translate through the physmap)
+    cr3: x86_64::PhysAddr,
+}
+
+static WAITERS: spin::Mutex<VecDeque<Waiter>> = spin::Mutex::new(VecDeque::new());
+
 /// scancode set 1 MAKE code to an ascii byte, with shift
 /// None for shift/ctrl and anything i don't handle
 fn decode(sc: u8) -> Option<u8> {
@@ -169,6 +182,82 @@ fn enqueue(byte: u8) {
         }
         q.push_back(byte);
     }
+    // give it straight to a waiting reader if there is one
+    let waiter = WAITERS.lock().pop_front();
+    if let Some(w) = waiter {
+        deliver_to(w);
+    }
+}
+
+/// give queued bytes straight to a waiting reader and mark it Ready
+/// runs inside the interrupt: no allocating if i can help it and
+/// never touch the waiter's stack (only its saved TrapFrame registers)
+fn deliver_to(w: Waiter) {
+    let mut written = 0usize;
+    let mut q = QUEUE.lock();
+    while written < w.len {
+        let Some(b) = q.front().copied() else { break };
+        // one byte at a time through the reader's page tables
+        let Some(pa) =
+            crate::paging::translate(w.cr3, x86_64::VirtAddr::new(w.buf + written as u64))
+        else {
+            break; // buffer got unmapped while it was asleep: give what we have
+        };
+        unsafe { (crate::paging::phys_to_virt(pa).as_u64() as *mut u8).write(b) };
+        q.pop_front();
+        written += 1;
+    }
+    drop(q);
+
+    crate::task::with_tasks(|ts| {
+        if let Some(t) = ts.iter_mut().find(|t| t.id == w.tid) {
+            if matches!(t.state, crate::task::TaskState::BlockedInput) {
+                let f = t.saved_rsp as *mut crate::trap::TrapFrame;
+                unsafe {
+                    (*f).rax = 0; // E_OK
+                }
+                t.state = crate::task::TaskState::Ready;
+            }
+        }
+    });
+    crate::sched::make_ready(w.tid, true);
+}
+
+/// what happened with a SYS_INPUT_READ
+pub enum ReadOutcome {
+    /// bytes copied into the reader's buffer
+    Served(usize),
+    /// nothing queued: reader is now waiting, gets woken on a keypress
+    Parked,
+    /// bad arguments (zero length or the buffer isn't mapped)
+    BadArgs,
+}
+
+/// SYS_INPUT_READ
+pub fn request_read(tid: usize, cr3: x86_64::PhysAddr, buf: u64, len: usize) -> ReadOutcome {
+    if len == 0 || !crate::task::user_range_valid(buf, len) {
+        return ReadOutcome::BadArgs;
+    }
+    // the buffer has to be mapped before we ever wait on it
+
+    let mut q = QUEUE.lock();
+    if q.is_empty() {
+        drop(q);
+        WAITERS.lock().push_back(Waiter { tid, buf, len, cr3 });
+        return ReadOutcome::Parked;
+    }
+    let mut written = 0usize;
+    while written < len {
+        let Some(b) = q.front().copied() else { break };
+        let Some(pa) = crate::paging::translate(cr3, x86_64::VirtAddr::new(buf + written as u64))
+        else {
+            break;
+        };
+        unsafe { (crate::paging::phys_to_virt(pa).as_u64() as *mut u8).write(b) };
+        q.pop_front();
+        written += 1;
+    }
+    ReadOutcome::Served(written)
 }
 
 /// Bytes waiting

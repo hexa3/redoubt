@@ -58,6 +58,8 @@ pub enum TaskState {
     BlockedWait {
         child: Option<usize>,
     },
+    /// waiting in sys_input_read for keyboard bytes
+    BlockedInput,
     /// waiting in sys_sleep until the deadline tick
     BlockedSleep {
         until: u64,

@@ -23,6 +23,7 @@ pub mod num {
     pub const KILL: u64 = 16;
     pub const STATS: u64 = 13;
     pub const REBOOT: u64 = 14;
+    pub const INPUT_READ: u64 = 10;
 }
 
 /// SYS_WAIT flags
@@ -105,6 +106,7 @@ pub fn dispatch(frame_ptr: *mut TrapFrame) -> *mut TrapFrame {
         num::REBOOT => {
             crate::ata::machine_reboot()
         }
+        num::INPUT_READ => return sys_input_read(tid, frame_ptr, [frame.rdi, frame.rsi, frame.rdx, frame.r10, frame.r8, frame.r9]),
         other => {
             kprintln!("[redoubt] unknown syscall {other:#x}");
             frame.rax = u64::MAX;
@@ -389,6 +391,45 @@ fn abort_ipc_for_exiting_task(tid: usize) {
         });
         if woke {
             sched::make_ready(caller, true);
+        }
+    }
+}
+
+fn sys_input_read(tid: usize, frame_ptr: *mut TrapFrame, a: [u64; 6]) -> *mut TrapFrame {
+    const MAX_READ: usize = 512;
+    let buf = a[0];
+    let len = (a[1] as usize).min(MAX_READ);
+    let cr3 = task::with_tasks(|ts| ts.iter().find(|t| t.id == tid).map(|t| t.cr3));
+    let Some(cr3) = cr3 else {
+        let f = unsafe { &mut *frame_ptr };
+        f.rax = E_BAD_ARG;
+        return frame_ptr;
+    };
+
+    // wait if the queue is empty: request_read registers us as a waiter
+    // and returns Parked without copying anything.
+    match crate::input::request_read(tid, cr3, buf, len) {
+        crate::input::ReadOutcome::Served(n) => {
+            let f = unsafe { &mut *frame_ptr };
+            f.rax = n as u64;
+            frame_ptr
+        }
+        crate::input::ReadOutcome::Parked => {
+            task::with_tasks(|ts| {
+                let t = ts.iter_mut().find(|t| t.id == tid).unwrap();
+                t.saved_rsp = frame_ptr as u64;
+                t.state = TaskState::BlockedInput;
+            });
+            sched::set_current(None);
+            match sched::pick_next(None) {
+                Some(next) => unsafe { sched::resume(next) as *mut TrapFrame },
+                None => sched::park_idle(),
+            }
+        }
+        crate::input::ReadOutcome::BadArgs => {
+            let f = unsafe { &mut *frame_ptr };
+            f.rax = E_BAD_ARG;
+            frame_ptr
         }
     }
 }
