@@ -5,23 +5,22 @@
 extern crate alloc;
 
 pub mod sys {
-    // has to match kernel/src/syscall.rs num::*
     pub const SYS_YIELD: u64 = 1;
     pub const SYS_EXIT: u64 = 2;
     pub const SYS_DEBUG_WRITE: u64 = 3;
-    pub const SYS_SLEEP: u64 = 15;
-    pub const SYS_SET_NAME: u64 = 12;
-    pub const SYS_TICKS: u64 = 11;
     pub const SYS_IPC_CALL: u64 = 4;
     pub const SYS_IPC_RECV: u64 = 5;
     pub const SYS_IPC_REPLY: u64 = 6;
-    pub const SYS_TASK_SPAWN: u64 = 8;
     pub const SYS_CAP_DERIVE: u64 = 7;
+    pub const SYS_TASK_SPAWN: u64 = 8;
     pub const SYS_WAIT: u64 = 9;
-    pub const SYS_KILL: u64 = 16;
+    pub const SYS_INPUT_READ: u64 = 10;
+    pub const SYS_TICKS: u64 = 11;
+    pub const SYS_SET_NAME: u64 = 12;
     pub const SYS_STATS: u64 = 13;
     pub const SYS_REBOOT: u64 = 14;
-    pub const SYS_INPUT_READ: u64 = 10;
+    pub const SYS_SLEEP: u64 = 15;
+    pub const SYS_KILL: u64 = 16;
     pub const SYS_BLOCK_READ: u64 = 17;
     pub const SYS_BLOCK_WRITE: u64 = 18;
 
