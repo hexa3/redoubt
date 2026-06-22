@@ -93,33 +93,53 @@ pub fn dispatch(frame_ptr: *mut TrapFrame) -> *mut TrapFrame {
             return frame_ptr;
         }
     };
-    match frame.rax {
-        num::YIELD => return yield_task(tid, frame_ptr),
-        num::DEBUG_WRITE => sys_debug_write(frame, tid, frame.rdi, frame.rsi, frame.rdx),
-        num::EXIT => return exit_task(tid, frame.rdi),
-        num::TICKS => frame.rax = crate::interrupts::ticks(),
-        num::SET_NAME => sys_set_name(frame, tid, frame.rdi, frame.rsi as usize),
-        num::SLEEP => return sys_sleep(tid, frame_ptr, frame.rdi),
-        num::IPC_CALL => return ipc_call(tid, frame_ptr, [frame.rdi, frame.rsi, frame.rdx, frame.r10, frame.r8, frame.r9]),
-        num::IPC_RECV => return ipc_recv(tid, frame_ptr, frame.rdi, frame.rsi),
-        num::IPC_REPLY => return ipc_reply(tid, frame_ptr, [frame.rdi, frame.rsi, frame.rdx, frame.r10, frame.r8, frame.r9]),
-        num::TASK_SPAWN => sys_task_spawn(frame, tid, [frame.rdi, frame.rsi, frame.rdx, frame.r10, frame.r8, frame.r9]),
-        num::CAP_DERIVE => sys_cap_derive(frame, tid, [frame.rdi, frame.rsi, frame.rdx, frame.r10, frame.r8, frame.r9]),
-        num::WAIT => return sys_wait(tid, frame_ptr, frame.rdi, frame.rsi),
-        num::KILL => return sys_kill(frame_ptr, tid, frame.rdi),
-        num::STATS => sys_stats(frame, tid, frame.rdi, frame.rsi as usize),
+    let num = frame.rax;
+    let Args(a) = args_of(frame);
+
+    match num {
+        num::YIELD => yield_task(tid, frame_ptr),
+        num::EXIT => exit_task(tid, a[0]),
+        num::DEBUG_WRITE => {
+            sys_debug_write(frame, tid, a[0], a[1], a[2]);
+            frame_ptr
+        }
+        num::IPC_CALL => ipc_call(tid, frame_ptr, a),
+        num::IPC_RECV => ipc_recv(tid, frame_ptr, a[0], a[1]),
+        num::IPC_REPLY => ipc_reply(tid, frame_ptr, a),
+        num::CAP_DERIVE => {
+            sys_cap_derive(frame, tid, a);
+            frame_ptr
+        }
+        num::TASK_SPAWN => {
+            sys_task_spawn(frame, tid, a);
+            frame_ptr
+        }
+        num::WAIT => sys_wait(tid, frame_ptr, a[0], a[1]),
+        num::INPUT_READ => sys_input_read(tid, frame_ptr, a),
+        num::TICKS => {
+            frame.rax = crate::interrupts::ticks();
+            frame_ptr
+        }
+        num::SET_NAME => {
+            sys_set_name(frame, tid, a[0], a[1] as usize);
+            frame_ptr
+        }
+        num::STATS => {
+            sys_stats(frame, tid, a[0], a[1] as usize);
+            frame_ptr
+        }
         num::REBOOT => {
             crate::ata::machine_reboot()
         }
-        num::INPUT_READ => return sys_input_read(tid, frame_ptr, [frame.rdi, frame.rsi, frame.rdx, frame.r10, frame.r8, frame.r9]),
-        num::BLOCK_READ => return block_io(frame_ptr, tid, [frame.rdi, frame.rsi, frame.rdx, frame.r10, frame.r8, frame.r9], false),
-        num::BLOCK_WRITE => return block_io(frame_ptr, tid, [frame.rdi, frame.rsi, frame.rdx, frame.r10, frame.r8, frame.r9], true),
-        other => {
-            kprintln!("[redoubt] unknown syscall {other:#x}");
+        num::SLEEP => sys_sleep(tid, frame_ptr, a[0]),
+        num::KILL => sys_kill(frame_ptr, tid, a[0]),
+        num::BLOCK_READ => block_io(frame_ptr, tid, a, false),
+        num::BLOCK_WRITE => block_io(frame_ptr, tid, a, true),
+        _ => {
             frame.rax = u64::MAX;
+            frame_ptr
         }
     }
-    frame_ptr
 }
 
 /// cpu exceptions from ring 3 come here (see FAULT_STUB in trap.rs)
