@@ -11,19 +11,19 @@ pub mod num {
     pub const YIELD: u64 = 1;
     pub const EXIT: u64 = 2;
     pub const DEBUG_WRITE: u64 = 3;
-    pub const SLEEP: u64 = 15;
-    pub const SET_NAME: u64 = 12;
-    pub const TICKS: u64 = 11;
     pub const IPC_CALL: u64 = 4;
     pub const IPC_RECV: u64 = 5;
     pub const IPC_REPLY: u64 = 6;
-    pub const TASK_SPAWN: u64 = 8;
     pub const CAP_DERIVE: u64 = 7;
+    pub const TASK_SPAWN: u64 = 8;
     pub const WAIT: u64 = 9;
-    pub const KILL: u64 = 16;
+    pub const INPUT_READ: u64 = 10;
+    pub const TICKS: u64 = 11;
+    pub const SET_NAME: u64 = 12;
     pub const STATS: u64 = 13;
     pub const REBOOT: u64 = 14;
-    pub const INPUT_READ: u64 = 10;
+    pub const SLEEP: u64 = 15;
+    pub const KILL: u64 = 16;
     pub const BLOCK_READ: u64 = 17;
     pub const BLOCK_WRITE: u64 = 18;
 }
