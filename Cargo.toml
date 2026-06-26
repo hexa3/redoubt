@@ -8,7 +8,7 @@ bootloader = { version = "0.11", default-features = false, features = ["bios"] }
 redoubt-kernel = { path = "kernel", artifact = "bin", target = "x86_64-unknown-none" }
 
 [workspace]
-members = ["crypto", "kernel", "servers/initfs", "servers/console", "servers/hello", "servers/fault-test"]
+members = ["crypto", "tools/agt", "kernel", "servers/initfs", "servers/console", "servers/hello", "servers/fault-test"]
 
 [profile.release]
 opt-level = 2

@@ -1,4 +1,5 @@
-//! ed25519 signatures (rfc 8032).
+//! ed25519 signatures (rfc 8032). the device only verifies, signing is
+//! for the host tools.
 //!
 //! how it works:
 //! - field math in five 51-bit limbs, curve math in extended
