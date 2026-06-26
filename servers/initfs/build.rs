@@ -1,6 +1,21 @@
 use std::path::PathBuf;
 
+use redoubt_crypto::{ed25519, sha256};
+
+/// signs the program store at build time.
+///
+/// every program that goes into initfs gets a sha256, the manifest
+/// with name/length/digest gets signed with the dev ed25519 key.
+/// at boot initfs checks this signature with the baked in public key and
+/// won't start anything whose digest doesn't match.
+///
+/// for real builds use a different key pair from outside the repo with
+/// REDOUBT_SIGNING_PREFIX. the keys/dev pair in the repo is the dev key.
+
 fn main() {
+    // you can also build with a key from somewhere else. cargo must
+    // not reuse a manifest and public key built with a different prefix.
+    println!("cargo:rerun-if-env-changed=REDOUBT_SIGNING_PREFIX");
     let ld = PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").unwrap())
         .parent()
         .unwrap()
@@ -13,16 +28,100 @@ fn main() {
     println!("cargo:rustc-link-arg=-s");
     println!("cargo:rerun-if-changed={}", ld.display());
 
-    let hello = std::env::var_os("CARGO_BIN_FILE_REDOUBT_HELLO_redoubt-hello")
-        .expect("hello artifact missing");
-    println!(
-        "cargo:rustc-env=REDOUBT_ELF_HELLO={}",
-        PathBuf::from(hello).display()
+    // ---- programs that get built in ----------------------------------------
+    let mut programs: Vec<(String, PathBuf)> = Vec::new();
+    for (name, var) in [
+        ("hello", "CARGO_BIN_FILE_REDOUBT_HELLO_redoubt-hello"),
+        (
+            "fault-test",
+            "CARGO_BIN_FILE_REDOUBT_FAULT_TEST_redoubt-fault-test",
+        ),
+    ] {
+        match std::env::var_os(var) {
+            Some(p) => programs.push((name.to_string(), PathBuf::from(p))),
+            None => panic!("program-store artifact dependency missing: {var}"),
+        }
+    }
+
+    // ---- manifest ----------------------------------------------------------
+    let mut manifest = String::from("redoubt-manifest v1\n");
+    for (name, path) in &programs {
+        let bytes = std::fs::read(path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
+        let digest = sha256::sha256(&bytes);
+        let hex: String = digest.iter().map(|b| format!("{b:02x}")).collect();
+        manifest.push_str(&format!("{name} {} {hex}\n", bytes.len()));
+        println!("cargo:rerun-if-changed={}", path.display());
+    }
+
+    // ---- signing key -------------------------------------------------------
+    let manifest_dir = PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").unwrap());
+    let key_prefix = std::env::var_os("REDOUBT_SIGNING_PREFIX")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| {
+            manifest_dir
+                .parent()
+                .unwrap()
+                .parent()
+                .unwrap()
+                .join("keys")
+                .join("dev")
+                .join("redoubt")
+        });
+    println!("cargo:rerun-if-changed={}.seed", key_prefix.display());
+    println!("cargo:rerun-if-changed={}.pub", key_prefix.display());
+
+    let seed_text = std::fs::read_to_string(format!("{}.seed", key_prefix.display()))
+        .unwrap_or_else(|e| {
+            panic!(
+                "signing key {}.seed missing ({e}); generate one with \
+                 `cargo run -p redoubt-tools -- keygen --out {}`",
+                key_prefix.display(),
+                key_prefix.display()
+            )
+        });
+    let seed_hex = seed_text.trim();
+    let mut seed = [0u8; 32];
+    for i in 0..32 {
+        seed[i] = u8::from_str_radix(&seed_hex[i * 2..i * 2 + 2], 16)
+            .unwrap_or_else(|e| panic!("bad seed hex: {e}"));
+    }
+    let pub_text = std::fs::read_to_string(format!("{}.pub", key_prefix.display()))
+        .unwrap_or_else(|e| panic!("public key {}.pub missing: {e}", key_prefix.display()));
+
+    let signature = ed25519::sign(&seed, manifest.as_bytes());
+
+    // sanity check: our own signature has to verify with our copy of the pubkey,
+    // initfs checks it again with the same baked in bytes at boot.
+    let mut pub_arr = [0u8; 32];
+    let pub_hex = pub_text.trim();
+    for i in 0..32 {
+        pub_arr[i] = u8::from_str_radix(&pub_hex[i * 2..i * 2 + 2], 16)
+            .unwrap_or_else(|e| panic!("bad pubkey hex: {e}"));
+    }
+    let mut sig_arr = [0u8; 64];
+    sig_arr.copy_from_slice(&signature);
+    assert_eq!(
+        ed25519::verify(&pub_arr, manifest.as_bytes(), &sig_arr),
+        Ok(()),
+        "manifest self-check failed"
     );
-    let fault_test = std::env::var_os("CARGO_BIN_FILE_REDOUBT_FAULT_TEST_redoubt-fault-test")
-        .expect("fault-test artifact missing");
+
+    // ---- outputs for include_bytes! ---------------------------------------
+    let out_dir = PathBuf::from(std::env::var_os("OUT_DIR").unwrap());
+    let manifest_path = out_dir.join("store_manifest.txt");
+    let sig_path = out_dir.join("store_manifest.sig");
+    std::fs::write(&manifest_path, &manifest).unwrap();
+    std::fs::write(&sig_path, &sig_arr).unwrap();
     println!(
-        "cargo:rustc-env=REDOUBT_ELF_FAULT_TEST={}",
-        PathBuf::from(fault_test).display()
+        "cargo:rustc-env=REDOUBT_STORE_MANIFEST={}",
+        manifest_path.display()
     );
+    println!("cargo:rustc-env=REDOUBT_STORE_SIG={}", sig_path.display());
+    println!("cargo:rustc-env=REDOUBT_STORE_PUB={}", pub_hex);
+
+    // give the build the path to each program for the store
+    for (name, path) in &programs {
+        let var = format!("REDOUBT_ELF_{}", name.to_uppercase().replace('-', "_"));
+        println!("cargo:rustc-env={var}={}", path.display());
+    }
 }

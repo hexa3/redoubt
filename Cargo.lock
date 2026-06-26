@@ -292,6 +292,7 @@ dependencies = [
 name = "redoubt-initfs"
 version = "0.1.0"
 dependencies = [
+ "redoubt-crypto",
  "redoubt-fault-test",
  "redoubt-hello",
  "redoubt-userlib",
