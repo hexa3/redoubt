@@ -214,7 +214,11 @@ fn deliver_to(w: Waiter) {
             if matches!(t.state, crate::task::TaskState::BlockedInput) {
                 let f = t.saved_rsp as *mut crate::trap::TrapFrame;
                 unsafe {
-                    (*f).rax = 0; // E_OK
+                    // SYS_INPUT_READ puts its byte count straight in
+                    // rax, same as when the queue already had bytes.
+                    // returning E_OK here made a waiting reader see a
+                    // read of zero bytes and the key got lost.
+                    (*f).rax = written as u64;
                 }
                 t.state = crate::task::TaskState::Ready;
             }
