@@ -1,3 +1,5 @@
 /target
 redoubt-bios.img
 *.img
+keys/dev/*.seed
+keys/dev/*.pub
