@@ -1,0 +1,11 @@
+[package]
+name = "redoubt-tools"
+version = "0.1.0"
+edition = "2021"
+
+[[bin]]
+name = "redoubt-tools"
+path = "src/main.rs"
+
+[dependencies]
+redoubt-crypto = { path = "../../crypto" }
