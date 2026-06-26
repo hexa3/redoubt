@@ -3,7 +3,7 @@
 
 extern crate alloc;
 
-use redoubt_crypto::ed25519;
+use redoubt_crypto::{ed25519, sha256};
 use redoubt_userlib::{sys, CapSlot};
 
 // initfs: first userspace program, starts everything else
@@ -16,6 +16,10 @@ static PUB_HEX: &str = env!("REDOUBT_STORE_PUB");
 
 static HELLO_ELF: &[u8] = include_bytes!(env!("REDOUBT_ELF_HELLO"));
 static FAULT_TEST_ELF: &[u8] = include_bytes!(env!("REDOUBT_ELF_FAULT_TEST"));
+
+fn store() -> [(&'static [u8], &'static [u8]); 2] {
+    [(b"hello", HELLO_ELF), (b"fault-test", FAULT_TEST_ELF)]
+}
 
 fn say(s: &[u8]) {
     sys::debug_write(s);
@@ -37,6 +41,63 @@ fn pinned_pubkey() -> [u8; ed25519::PUBLIC_LEN] {
     k
 }
 
+struct ManifestEntry {
+    name: [u8; 16],
+    name_len: usize,
+    len: usize,
+    sha: [u8; 32],
+}
+
+/// read "name len hexdigest" lines after the header line
+fn parse_manifest(m: &[u8]) -> alloc::vec::Vec<ManifestEntry> {
+    let mut out = alloc::vec::Vec::new();
+    for line in m.split(|&b| b == b'\n').skip(1) {
+        let parts: alloc::vec::Vec<&[u8]> = line
+            .split(|&b| b == b' ')
+            .filter(|p| !p.is_empty())
+            .collect();
+        if parts.len() != 3 {
+            continue;
+        }
+        let mut e = ManifestEntry {
+            name: [0u8; 16],
+            name_len: 0,
+            len: 0,
+            sha: [0u8; 32],
+        };
+        let n = parts[0].len().min(16);
+        e.name[..n].copy_from_slice(&parts[0][..n]);
+        e.name_len = n;
+        let mut ok = true;
+        for i in 0..32 {
+            match u8::from_str_radix(
+                core::str::from_utf8(parts[2])
+                    .unwrap_or("")
+                    .get(i * 2..i * 2 + 2)
+                    .unwrap_or("zz"),
+                16,
+            ) {
+                Ok(b) => e.sha[i] = b,
+                Err(_) => {
+                    ok = false;
+                    break;
+                }
+            }
+        }
+        match core::str::from_utf8(parts[1])
+            .unwrap_or("")
+            .parse::<usize>()
+        {
+            Ok(v) => e.len = v,
+            Err(_) => ok = false,
+        }
+        if ok {
+            out.push(e);
+        }
+    }
+    out
+}
+
 #[no_mangle]
 fn main() -> ! {
     say(b"initfs: userspace alive\n");
@@ -52,6 +113,23 @@ fn main() -> ! {
         Ok(()) => say(b"initfs: program store signature VERIFIED\n"),
         Err(_) => {
             say(b"initfs: FATAL program store FAILED SIGNATURE - refusing\n");
+            sys::exit(9);
+        }
+    }
+    let manifest = parse_manifest(MANIFEST);
+    // every store entry has to be in the manifest
+    for (name, elf) in store().iter() {
+        let covered = manifest.iter().any(|e| {
+            e.name_len == name.len()
+                && e.name[..e.name_len] == **name
+                && e.sha == sha256::sha256(elf)
+        });
+        if !covered {
+            say_num(
+                b"initfs: FATAL store digest mismatch: '",
+                name[0] as u64,
+                b"'\n",
+            );
             sys::exit(9);
         }
     }
