@@ -6,6 +6,8 @@ extern crate alloc;
 use redoubt_userlib::msg;
 use redoubt_userlib::{sys, CapSlot};
 
+// console: prints what other tasks send it, and echoes the keyboard
+
 // messages starting with SOH get printed as is (no [tid] prefix)
 const SOH: u8 = 0x01;
 
@@ -14,8 +16,9 @@ fn main() -> ! {
     redoubt_userlib::set_name("console");
     sys::debug_write(b"console: server up\n");
     let out = CapSlot(0);
+    let mut kbuf = [0u8; 16];
     loop {
-        match out.recv() {
+        match out.recv_until(redoubt_userlib::ticks() + 10) {
             Ok((tid, words)) => {
                 let text = msg::unpack(&words);
                 let prefixed: alloc::vec::Vec<u8> = match text.first() {
@@ -31,7 +34,13 @@ fn main() -> ! {
                 sys::debug_write_raw(&prefixed);
                 out.reply([1, 0, 0, 0, 0]);
             }
+            Err(10) => {}
             Err(e) => sys::exit(e),
+        }
+
+        // keyboard
+        if let Ok(n) = redoubt_userlib::input_read(&mut kbuf) {
+            sys::debug_write_raw(&kbuf[..n]);
         }
     }
 }
