@@ -56,14 +56,17 @@ impl Fe {
     fn to_bytes(self) -> [u8; 32] {
         const M: u64 = MASK51;
         let mut l = self.0;
-        // carry once
-        let c = l[4] >> 51;
-        l[4] &= M;
-        l[0] += c * 19;
-        for i in 0..4 {
-            let ci = l[i] >> 51;
-            l[i] &= M;
-            l[i + 1] += ci;
+        // keep carrying untill nothing changes. one pass can leave a carry
+        // wrap out of the top limb (showed up as p+k encodings).
+        while l.iter().any(|&x| x > M) {
+            let c = l[4] >> 51;
+            l[4] &= M;
+            l[0] += c * 19;
+            for i in 0..4 {
+                let ci = l[i] >> 51;
+                l[i] &= M;
+                l[i + 1] += ci;
+            }
         }
         // pack into four u64s, little endian
         let s0 = l[0] | (l[1] << 51);
