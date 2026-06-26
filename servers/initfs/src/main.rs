@@ -3,60 +3,88 @@
 
 extern crate alloc;
 
-use redoubt_userlib::msg;
+use redoubt_crypto::ed25519;
 use redoubt_userlib::{sys, CapSlot};
+
+// initfs: first userspace program, starts everything else
+// the programs inside are listed in a manifest that gets signed at build
+// time, we check the signature before running anything.
+
+static MANIFEST: &[u8] = include_bytes!(env!("REDOUBT_STORE_MANIFEST"));
+static SIG: &[u8] = include_bytes!(env!("REDOUBT_STORE_SIG"));
+static PUB_HEX: &str = env!("REDOUBT_STORE_PUB");
 
 static HELLO_ELF: &[u8] = include_bytes!(env!("REDOUBT_ELF_HELLO"));
 static FAULT_TEST_ELF: &[u8] = include_bytes!(env!("REDOUBT_ELF_FAULT_TEST"));
 
-// initfs: first userspace program, starts everything else
+fn say(s: &[u8]) {
+    sys::debug_write(s);
+}
+
+fn say_num(prefix: &[u8], v: u64, suffix: &[u8]) {
+    let mut line = alloc::vec::Vec::with_capacity(prefix.len() + 22 + suffix.len());
+    line.extend_from_slice(prefix);
+    push_num(&mut line, v);
+    line.extend_from_slice(suffix);
+    say(&line);
+}
+
+fn pinned_pubkey() -> [u8; ed25519::PUBLIC_LEN] {
+    let mut k = [0u8; 32];
+    for i in 0..32 {
+        k[i] = u8::from_str_radix(PUB_HEX.get(i * 2..i * 2 + 2).unwrap_or("zz"), 16).unwrap_or(0);
+    }
+    k
+}
 
 #[no_mangle]
 fn main() -> ! {
-    let x = CapSlot(0); // console
-    let _ = x.call(msg::pack(b"initfs: userspace alive\n"));
-    let thing = HELLO_ELF.len();
-    let mut tmp2: alloc::vec::Vec<u8> = b"initfs: hello is ".to_vec();
-    push_num(&mut tmp2, thing as u64);
-    tmp2.extend_from_slice(b" bytes\n");
-    let _ = x.call(msg::pack(&tmp2));
-    // a write only copy (no grant) should not be able to give hello a cap
-    let w_only = x.derive(redoubt_userlib::R_WRITE).unwrap();
+    say(b"initfs: userspace alive\n");
+
+    let mut sig = [0u8; 64];
+    if SIG.len() == 64 {
+        sig.copy_from_slice(SIG);
+    } else {
+        say(b"initfs: FATAL manifest signature malformed\n");
+        sys::exit(9);
+    }
+    match ed25519::verify(&pinned_pubkey(), MANIFEST, &sig) {
+        Ok(()) => say(b"initfs: program store signature VERIFIED\n"),
+        Err(_) => {
+            say(b"initfs: FATAL program store FAILED SIGNATURE - refusing\n");
+            sys::exit(9);
+        }
+    }
+
+    let console = CapSlot(0);
+
+    // giving away a cap without the grant right has to fail
+    let w_only = match console.derive(redoubt_userlib::R_WRITE) {
+        Ok(slot) => slot,
+        Err(e) => {
+            say_num(b"initfs: derive failed errno ", e, b"\n");
+            sys::exit(4);
+        }
+    };
     match redoubt_userlib::spawn(HELLO_ELF, &[(w_only, redoubt_userlib::R_WRITE)]) {
         Ok(_) => {
-            let _ = x.call(msg::pack(b"initfs: BUG non-grant cap worked\n"));
+            say(b"initfs: BUG: delegation via non-grant cap succeeded!\n");
+            sys::exit(3);
         }
-        Err(_) => {
-            let _ = x.call(msg::pack(b"initfs: non-grant spawn denied\n"));
-        }
+        Err(e) => say_num(
+            b"initfs: spawn via non-grant cap DENIED as expected (errno ",
+            e,
+            b")\n",
+        ),
     }
-    match redoubt_userlib::spawn(HELLO_ELF, &[(x, redoubt_userlib::R_WRITE)]) {
-        Ok(t) => {
-            let mut s: alloc::vec::Vec<u8> = b"initfs: started hello tid ".to_vec();
-            push_num(&mut s, t);
-            s.push(b'\n');
-            let _ = x.call(msg::pack(&s));
-            if let Ok((_, code)) = redoubt_userlib::wait_for(t) {
-                let mut s: alloc::vec::Vec<u8> = b"initfs: hello exited ".to_vec();
-                push_num(&mut s, code);
-                s.push(b'\n');
-                let _ = x.call(msg::pack(&s));
-            }
-        }
-        Err(e) => {
-            let mut s: alloc::vec::Vec<u8> = b"initfs: spawn failed ".to_vec();
-            push_num(&mut s, e);
-            s.push(b'\n');
-            let _ = x.call(msg::pack(&s));
-        }
-    }
-    // fault-test crashes on purpose, kernel should give us 0x106
-    if let Ok(t) = redoubt_userlib::spawn(FAULT_TEST_ELF, &[]) {
-        if let Ok((_, code)) = redoubt_userlib::wait_for(t) {
-            let mut s: alloc::vec::Vec<u8> = b"initfs: fault-test exited ".to_vec();
-            push_num(&mut s, code);
-            s.push(b'\n');
-            let _ = x.call(msg::pack(&s));
+
+    for elf in [HELLO_ELF, FAULT_TEST_ELF] {
+        match redoubt_userlib::spawn(elf, &[(console, redoubt_userlib::R_WRITE)]) {
+            Ok(t) => match redoubt_userlib::wait_for(t) {
+                Ok((_, code)) => say_num(b"initfs: child exited ", code, b"\n"),
+                Err(e) => say_num(b"initfs: wait failed errno ", e, b"\n"),
+            },
+            Err(e) => say_num(b"initfs: spawn failed errno ", e, b"\n"),
         }
     }
     loop {
