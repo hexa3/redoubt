@@ -61,6 +61,26 @@ fn execute(console: &Console, line: &[u8]) -> bool {
             out.push(b'\n');
             console.print(&out)
         }
+        b"uptime" => {
+            let mut out: alloc::vec::Vec<u8> = b"up ".to_vec();
+            push_num(&mut out, redoubt_userlib::ticks() / 100);
+            out.extend_from_slice(b" s\n");
+            console.print(&out)
+        }
+        b"stats" => match redoubt_userlib::stats() {
+            Ok(st) => {
+                let mut l1: alloc::vec::Vec<u8> = b"frames used/total: ".to_vec();
+                push_num(&mut l1, st.frames_used);
+                l1.push(b'/');
+                push_num(&mut l1, st.frames_total);
+                l1.push(b'\n');
+                console.print(&l1)
+            }
+            Err(_) => console.print(b"stats unavailable\n"),
+        },
+        b"reboot" => {
+            redoubt_userlib::reboot()
+        }
         _ => {
             let mut out: alloc::vec::Vec<u8> = b"unknown command: ".to_vec();
             out.extend_from_slice(line);
