@@ -15,4 +15,5 @@ redoubt-crypto = { path = "../../crypto" }
 [build-dependencies]
 redoubt-crypto = { path = "../../crypto" }
 redoubt-hello = { path = "../hello", artifact = "bin", target = "x86_64-unknown-none" }
+redoubt-shell = { path = "../shell", artifact = "bin", target = "x86_64-unknown-none" }
 redoubt-fault-test = { path = "../fault-test", artifact = "bin", target = "x86_64-unknown-none" }
