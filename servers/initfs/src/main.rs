@@ -16,9 +16,14 @@ static PUB_HEX: &str = env!("REDOUBT_STORE_PUB");
 
 static HELLO_ELF: &[u8] = include_bytes!(env!("REDOUBT_ELF_HELLO"));
 static FAULT_TEST_ELF: &[u8] = include_bytes!(env!("REDOUBT_ELF_FAULT_TEST"));
+static SHELL_ELF: &[u8] = include_bytes!(env!("REDOUBT_ELF_SHELL"));
 
-fn store() -> [(&'static [u8], &'static [u8]); 2] {
-    [(b"hello", HELLO_ELF), (b"fault-test", FAULT_TEST_ELF)]
+fn store() -> [(&'static [u8], &'static [u8]); 3] {
+    [
+        (b"hello", HELLO_ELF),
+        (b"fault-test", FAULT_TEST_ELF),
+        (b"shell", SHELL_ELF),
+    ]
 }
 
 fn say(s: &[u8]) {
@@ -164,6 +169,17 @@ fn main() -> ! {
             },
             Err(e) => say_num(b"initfs: spawn failed errno ", e, b"\n"),
         }
+    }
+    let stdin = CapSlot(5);
+    match redoubt_userlib::spawn(
+        SHELL_ELF,
+        &[
+            (console, redoubt_userlib::R_WRITE),
+            (stdin, redoubt_userlib::R_WRITE),
+        ],
+    ) {
+        Ok(_t) => say(b"initfs: shell launched\n"),
+        Err(_) => say(b"initfs: shell spawn failed\n"),
     }
     loop {
         let _ = redoubt_userlib::sleep(1000);

@@ -295,6 +295,7 @@ dependencies = [
  "redoubt-crypto",
  "redoubt-fault-test",
  "redoubt-hello",
+ "redoubt-shell",
  "redoubt-userlib",
 ]
 
@@ -309,6 +310,13 @@ dependencies = [
  "redoubt-initfs",
  "spin",
  "x86_64",
+]
+
+[[package]]
+name = "redoubt-shell"
+version = "0.1.0"
+dependencies = [
+ "redoubt-userlib",
 ]
 
 [[package]]
