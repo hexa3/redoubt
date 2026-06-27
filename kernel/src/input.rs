@@ -130,6 +130,7 @@ fn unshift(c: u8) -> u8 {
     }
 }
 
+/// the IRQ1 handler calls this with one raw scancode byte
 pub fn on_scancode(sc: u8) {
     // extended set 1 keys start with E0. keep up and down, throw away
     // every other extended key.
@@ -285,7 +286,8 @@ pub fn try_read(cr3: x86_64::PhysAddr, buf: u64, len: usize) -> Option<usize> {
     Some(written)
 }
 
-/// Bytes waiting
+/// bytes waiting (for debugging)
+#[allow(dead_code)]
 pub fn pending() -> usize {
     QUEUE.lock().len()
 }

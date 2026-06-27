@@ -12,21 +12,72 @@ use redoubt_userlib::{sys, CapSlot};
 
 // messages starting with SOH get printed as is (no [tid] prefix)
 const SOH: u8 = 0x01;
+const HISTORY_MAX: usize = 16;
+const KEY_UP: u8 = 0x80;
+const KEY_DOWN: u8 = 0x81;
 
 #[derive(Default)]
 struct Editor {
     line: alloc::vec::Vec<u8>,
     /// lines typed before anyone asked for them
     ready: alloc::vec::Vec<alloc::vec::Vec<u8>>,
+    history: alloc::vec::Vec<alloc::vec::Vec<u8>>,
+    /// which history entry is selected, if youre scrolling through them
+    history_pos: Option<usize>,
 }
 
 impl Editor {
+    fn replace_line(&mut self, next: &[u8]) {
+        for _ in 0..self.line.len() {
+            sys::debug_write_raw(b"\x08 \x08");
+        }
+        self.line.clear();
+        self.line.extend_from_slice(next);
+        sys::debug_write_raw(next);
+    }
+
+    fn history_up(&mut self) {
+        let Some(last) = self.history.len().checked_sub(1) else {
+            return;
+        };
+        let pos = self.history_pos.map_or(last, |p| p.saturating_sub(1));
+        self.history_pos = Some(pos);
+        let line = self.history[pos].clone();
+        self.replace_line(&line);
+    }
+
+    fn history_down(&mut self) {
+        let Some(pos) = self.history_pos else {
+            return;
+        };
+        if pos + 1 < self.history.len() {
+            let next = pos + 1;
+            self.history_pos = Some(next);
+            let line = self.history[next].clone();
+            self.replace_line(&line);
+        } else {
+            self.history_pos = None;
+        }
+    }
+
+    fn remember(&mut self, line: &[u8]) {
+        self.history_pos = None;
+        if line.is_empty() {
+            return;
+        }
+        if self.history.len() == HISTORY_MAX {
+            self.history.remove(0);
+        }
+        self.history.push(line.to_vec());
+    }
+
     /// feed one byte, echoes as it goes. returns Some(line) when
     /// this byte ended a line.
     fn feed(&mut self, b: u8) -> Option<alloc::vec::Vec<u8>> {
         // todo: tab completion
         match b {
             0x08 => {
+                self.history_pos = None;
                 if self.line.pop().is_some() {
                     sys::debug_write_raw(b"\x08 \x08");
                 }
@@ -35,6 +86,7 @@ impl Editor {
             b'\n' | b'\r' => {
                 sys::debug_write_raw(b"\n");
                 let done = mem::replace(&mut self.line, alloc::vec::Vec::new());
+                self.history_pos = None;
                 if done.is_empty() {
                     None // enter on an empty line, nothing to give
                 } else {
@@ -42,6 +94,7 @@ impl Editor {
                 }
             }
             0x20..=0x7e => {
+                self.history_pos = None;
                 self.line.push(b);
                 sys::debug_write_raw(&[b]);
                 None
@@ -110,8 +163,16 @@ fn main() -> ! {
                 Ok(0) => break,
                 Ok(n) => {
                     for &b in &kbuf[..n] {
-                        if let Some(done) = ed.feed(b) {
-                            ed.ready.push(done);
+                        match b {
+                            KEY_UP => ed.history_up(),
+                            KEY_DOWN => ed.history_down(),
+                            _ => {}
+                        }
+                        if b != KEY_UP && b != KEY_DOWN {
+                            if let Some(done) = ed.feed(b) {
+                                ed.remember(&done);
+                                ed.ready.push(done);
+                            }
                         }
                     }
                 }
