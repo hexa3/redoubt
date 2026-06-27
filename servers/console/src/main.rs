@@ -38,9 +38,15 @@ fn main() -> ! {
             Err(e) => sys::exit(e),
         }
 
-        // keyboard
-        if let Ok(n) = redoubt_userlib::input_read(&mut kbuf) {
-            sys::debug_write_raw(&kbuf[..n]);
+        // keyboard (don't block here or nothing gets printed until a key is pressed)
+        loop {
+            match redoubt_userlib::input_try_read(&mut kbuf) {
+                Ok(0) => break,
+                Ok(n) => {
+                    sys::debug_write_raw(&kbuf[..n]);
+                }
+                Err(_) => break,
+            }
         }
     }
 }
