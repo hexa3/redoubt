@@ -101,29 +101,83 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
     // reserve the idle stack (slot 0) before any task exists
     let _ = task::idle_stack_top();
 
-    let console_ep = syscall::create_endpoint("console");
-
     use caps::{Cap, R_GRANT, R_READ, R_WRITE};
+    let console_ep = syscall::create_endpoint("console");
+    let fs_ep = syscall::create_endpoint("initfs");
+    let cfg_ep = syscall::create_endpoint("cfg");
+    let sup_ep = syscall::create_endpoint("sup");
+    let info_ep = syscall::create_endpoint("info");
+    let stdin_ep = syscall::create_endpoint("stdin");
+
+    // the only way a task gets caps is the list it gets at spawn: console
+    // owns its endpoint, initfs gets a write only console handle plus its own
+    // filesystem endpoint. when a volume exists, initfs also gets the whole
+    // disk block capability (r|w|g) and hands a smaller one down to storaged.
+    // who gets what: initfs starts everything. children only ever get less
+    // than what it has.
+    let mut initfs_caps: alloc::vec::Vec<Cap> = alloc::vec![
+        Cap::Endpoint {
+            endpoint: console_ep,
+            rights: R_WRITE | R_GRANT
+        },
+        Cap::Endpoint {
+            endpoint: fs_ep,
+            rights: R_READ | R_WRITE | R_GRANT
+        },
+        Cap::Endpoint {
+            endpoint: cfg_ep,
+            rights: R_READ | R_WRITE | R_GRANT
+        },
+        Cap::Endpoint {
+            endpoint: sup_ep,
+            rights: R_READ | R_WRITE | R_GRANT
+        },
+        Cap::Endpoint {
+            endpoint: info_ep,
+            rights: R_READ | R_WRITE | R_GRANT
+        },
+        // initfs passes this write only handle to the shell.
+        // only the console server can read/serve it.
+        Cap::Endpoint {
+            endpoint: stdin_ep,
+            rights: R_WRITE | R_GRANT
+        },
+    ];
+    if ata::drive_present(1) {
+        initfs_caps.push(Cap::Block {
+            disk: 1,
+            lba_start: 0,
+            lbas: ata::drive_sectors(1),
+            rights: R_READ | R_WRITE | R_GRANT,
+        });
+        kprintln!(
+            "[redoubt] initfs holds block cap for disk 1 ({} sectors)",
+            ata::drive_sectors(1)
+        );
+    }
+
     let _t_console = task::spawn_user(
         CONSOLE_ELF,
         "console",
-        &[Cap::Endpoint {
-            endpoint: console_ep,
-            rights: R_READ | R_WRITE | R_GRANT,
-        }],
+        &[
+            // output side: everyone prints through this
+            Cap::Endpoint {
+                endpoint: console_ep,
+                rights: R_READ | R_WRITE | R_GRANT,
+            },
+            // input side: console answers line reads here.
+            Cap::Endpoint {
+                endpoint: stdin_ep,
+                rights: R_READ | R_WRITE | R_GRANT,
+            },
+        ],
         None,
     )
     .expect("embedded console ELF is invalid");
-    let _t_initfs = task::spawn_user(
-        INITFS_ELF,
-        "initfs",
-        &[Cap::Endpoint {
-            endpoint: console_ep,
-            rights: R_WRITE | R_GRANT,
-        }],
-        None,
-    )
-    .expect("embedded initfs ELF is invalid");
+
+    let _t_initfs = task::spawn_user(INITFS_ELF, "initfs", &initfs_caps, None)
+        .expect("embedded initfs ELF is invalid");
+    let _ = (cfg_ep, sup_ep, info_ep, stdin_ep);
 
     kprintln!("[redoubt] entering scheduler");
     sched::kickoff()
