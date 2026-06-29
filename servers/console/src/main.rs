@@ -83,6 +83,20 @@ impl Editor {
                 }
                 None
             }
+            0x15 => {
+                // ctrl-u: erase the whole line
+                self.history_pos = None;
+                self.replace_line(b"");
+                None
+            }
+            0x03 => {
+                // ctrl-c: show it got cancelled and return an empty line. the shell
+                // redraws its prompt imediately.
+                self.history_pos = None;
+                self.line.clear();
+                sys::debug_write_raw(b"^C\n");
+                Some(alloc::vec::Vec::new())
+            }
             b'\n' | b'\r' => {
                 sys::debug_write_raw(b"\n");
                 let done = mem::replace(&mut self.line, alloc::vec::Vec::new());
