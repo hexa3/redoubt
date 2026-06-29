@@ -12,6 +12,8 @@ use redoubt_userlib::{sys, CapSlot};
 
 // messages starting with SOH get printed as is (no [tid] prefix)
 const SOH: u8 = 0x01;
+/// longest line the editor takes, after that it just ignores keys
+const LINE_MAX: usize = 72;
 const HISTORY_MAX: usize = 16;
 const KEY_UP: u8 = 0x80;
 const KEY_DOWN: u8 = 0x81;
@@ -109,8 +111,10 @@ impl Editor {
             }
             0x20..=0x7e => {
                 self.history_pos = None;
-                self.line.push(b);
-                sys::debug_write_raw(&[b]);
+                if self.line.len() < LINE_MAX {
+                    self.line.push(b);
+                    sys::debug_write_raw(&[b]);
+                }
                 None
             }
             _ => None, // other control bytes arent text
