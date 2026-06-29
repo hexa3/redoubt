@@ -162,15 +162,6 @@ fn main() -> ! {
         ),
     }
 
-    for elf in [HELLO_ELF, FAULT_TEST_ELF] {
-        match redoubt_userlib::spawn(elf, &[(console, redoubt_userlib::R_WRITE)]) {
-            Ok(t) => match redoubt_userlib::wait_for(t) {
-                Ok((_, code)) => say_num(b"initfs: child exited ", code, b"\n"),
-                Err(e) => say_num(b"initfs: wait failed errno ", e, b"\n"),
-            },
-            Err(e) => say_num(b"initfs: spawn failed errno ", e, b"\n"),
-        }
-    }
     let fs = CapSlot(1);
     let sup = CapSlot(3);
     let info = CapSlot(4);
