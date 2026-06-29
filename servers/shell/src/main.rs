@@ -37,6 +37,9 @@ fn main() -> ! {
         stdin: CapSlot(4),
     };
     let initfs = CapSlot(1);
+
+    // note: ipc messages only fit 40 bytes, every string
+    // sent here has to fit in it, newline included.
     console.print(b"redoubt shell ready. type 'help'.\n");
     loop {
         console.print(b"> ");
@@ -94,7 +97,21 @@ fn execute(console: &Console, initfs: &CapSlot, line: &[u8]) -> bool {
 }
 
 fn help(console: &Console) -> bool {
-    console.print(b"commands: help, echo <text>, uptime, stats, reboot\n")
+    // one message per line: ipc messages fit 40 bytes max
+    for chunk in [
+        &b"commands:"[..],
+        b"  echo <text>      print text",
+        b"  exec <name>      run store program",
+        b"  uptime, stats, reboot",
+    ] {
+        let mut m = alloc::vec![SOH];
+        m.extend_from_slice(chunk);
+        m.push(b'\n');
+        if console.out.call(msg::pack(&m)).is_err() {
+            return false;
+        }
+    }
+    true
 }
 
 fn err_print(console: &Console, what: &[u8], e: u64) -> bool {
