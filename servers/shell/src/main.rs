@@ -88,9 +88,10 @@ fn execute(console: &Console, initfs: &CapSlot, line: &[u8]) -> bool {
             redoubt_userlib::reboot()
         }
         _ => {
-            let mut out: alloc::vec::Vec<u8> = b"unknown command: ".to_vec();
-            out.extend_from_slice(line);
-            out.push(b'\n');
+            let shown = &line[..line.len().min(16)];
+            let mut out: alloc::vec::Vec<u8> = b"? unknown '".to_vec();
+            out.extend_from_slice(shown);
+            out.extend_from_slice(b"' (try help)\n");
             console.print(&out)
         }
     }
