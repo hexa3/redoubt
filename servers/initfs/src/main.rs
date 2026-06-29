@@ -199,7 +199,14 @@ fn dispatch_req(req: &[u8], console: CapSlot) -> alloc::vec::Vec<u8> {
     if let Some(rest) = req.strip_prefix(b"exec ".as_slice()) {
         return run_program(trim(rest), console);
     }
-    b"err: usage 'exec <name>'".to_vec()
+    if let Some(rest) = req.strip_prefix(b"fetch ".as_slice()) {
+        let name = trim(rest);
+        return fetch_meta(name);
+    }
+    if req.strip_prefix(b"chunk ".as_slice()).is_some() {
+        return handle_chunk(req);
+    }
+    b"err: usage 'exec <name>' or 'fetch <name>'".to_vec()
 }
 
 fn trim(mut s: &[u8]) -> &[u8] {
@@ -225,6 +232,47 @@ fn lookup(name: &[u8]) -> Option<&'static [u8]> {
         .iter()
         .find(|(n, _)| *n == name)
         .map(|(_, elf)| *elf)
+}
+
+fn fetch_meta(name: &[u8]) -> alloc::vec::Vec<u8> {
+    let Some(_elf) = lookup(name) else {
+        return b"err: no such program".to_vec();
+    };
+    let mut out = b"len ".to_vec();
+    push_num(&mut out, lookup(name).unwrap().len() as u64);
+    out
+}
+
+/// sent in chunks: 38 payload bytes per call (fits in a message)
+fn handle_chunk(req: &[u8]) -> alloc::vec::Vec<u8> {
+    let rest = match req.strip_prefix(b"chunk ".as_slice()) {
+        Some(r) => r,
+        None => return b"err: bad".to_vec(),
+    };
+    let sp = match rest.iter().rposition(|&c| c == b' ') {
+        Some(i) => i,
+        None => return b"err: bad".to_vec(),
+    };
+    let name = trim(&rest[..sp]);
+    let off: usize = match core::str::from_utf8(trim(&rest[sp + 1..]))
+        .ok()
+        .and_then(|s| s.parse().ok())
+    {
+        Some(o) => o,
+        None => return b"err: bad".to_vec(),
+    };
+    let Some(elf) = lookup(name) else {
+        return b"err: no such program".to_vec();
+    };
+    if off >= elf.len() {
+        return alloc::vec::Vec::new();
+    }
+    let end = (off + 38).min(elf.len());
+    // safe for any bytes: returns exactly 40 zero padded bytes. msg::pack over
+    // these doesn't lose anything, and the other side decodes with raw::unpack_all.
+    let mut tmp = [0u8; 40];
+    tmp[..end - off].copy_from_slice(&elf[off..end]);
+    tmp.to_vec()
 }
 
 /// exec from the shell: start it with its own console grant, wait for it to exit,
