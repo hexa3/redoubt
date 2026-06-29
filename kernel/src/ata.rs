@@ -220,14 +220,14 @@ fn probe_bus(bus_io: u16, bus_ctrl: u16, slot: &Mutex<Option<Drive>>) -> usize {
 
 /// check primary master then secondary master. with `-drive file=a -drive
 /// file=b`, qemu puts `a` on primary master and `b` on secondary master
-/// (only masters are used). disk 0 is the boot image, disk 1 is the second disk.
+/// (only masters are used). disk 0 is the boot image, disk 1 is the volume.
 pub fn init() -> usize {
     let pm = probe_bus(0x1F0, 0x3F6, &PRIMARY_DRIVE);
     let sm = probe_bus(0x170, 0x376, &SECONDARY_DRIVE);
     pm + sm
 }
 
-/// disks: 0 = boot image (primary), 1 = second disk (secondary)
+/// disks: 0 = boot image (primary), 1 = volume (secondary)
 fn with_drive<R>(idx: u64, f: impl FnOnce(&Drive) -> R, none: R) -> R {
     let guard = if idx == 0 {
         PRIMARY_DRIVE.lock()
