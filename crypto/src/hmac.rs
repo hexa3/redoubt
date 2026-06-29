@@ -1,4 +1,4 @@
-//! hmac-sha256 (rfc 2104).
+//! hmac-sha256 (rfc 2104). used for the superblock/slot checks.
 
 use crate::sha256::{Sha256, DIGEST_LEN};
 

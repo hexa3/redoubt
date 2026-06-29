@@ -1,4 +1,5 @@
-//! chacha20 stream cipher (rfc 8439).
+//! chacha20 stream cipher (rfc 8439). encrypts the stuff on the volume
+//! nonce comes from the slot generation.
 
 pub const KEY_LEN: usize = 32;
 pub const NONCE_LEN: usize = 12;
