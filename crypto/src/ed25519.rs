@@ -647,8 +647,9 @@ pub fn verify(
     }
 }
 
-/// mix random-ish jitter bytes into 32 bytes (for making dev keys).
-/// not a real CSPRNG, real keys should never come from here.
+/// mix random-ish jitter bytes into 32 bytes (for making dev keys and
+/// dev volume keys on the device only). not a real CSPRNG, real keys
+/// should never come from here.
 pub fn mix_entropy(inputs: &[&[u8]]) -> [u8; 32] {
     let mut h = crate::sha256::Sha256::new();
     for i in inputs {

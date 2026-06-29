@@ -1,13 +1,16 @@
 use std::fs::OpenOptions;
-use std::io::{Read, Write};
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
+use redoubt_crypto::layout;
 use redoubt_crypto::ed25519;
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     let r = match args.get(1).map(|s| s.as_str()) {
         Some("keygen") => cmd_keygen(&args[2..]),
+        Some("mkvol") => cmd_mkvol(&args[2..]),
+        Some("inspect") => cmd_inspect(&args[2..]),
         _ => usage(),
     };
     if let Err(e) = r {
@@ -17,7 +20,11 @@ fn main() {
 }
 
 fn usage() -> Result<(), String> {
-    println!("usage:\n  redoubt-tools keygen --out <prefix>");
+    println!(
+        "usage:\n  redoubt-tools keygen --out <prefix>\n  \
+         redoubt-tools mkvol --image <img> [--size-mb N]\n  \
+         redoubt-tools inspect --image <img>"
+    );
     Ok(())
 }
 
@@ -30,6 +37,56 @@ fn arg_of(args: &[String], flag: &str) -> Option<String> {
 
 fn hex_encode(b: &[u8]) -> String {
     b.iter().map(|x| format!("{x:02x}")).collect()
+}
+
+struct Volume {
+    file: std::fs::File,
+    sectors: u64,
+}
+
+impl Volume {
+    fn open(path: &Path) -> Result<Volume, String> {
+        let f = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(path)
+            .map_err(|e| format!("open {}: {e}", path.display()))?;
+        let len = f.metadata().map_err(|e| e.to_string())?.len();
+        Ok(Volume {
+            file: f,
+            sectors: len / layout::SECTOR as u64,
+        })
+    }
+
+    fn create(path: &Path, sectors: u64) -> Result<Volume, String> {
+        let f = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .open(path)
+            .map_err(|e| format!("create {}: {e}", path.display()))?;
+        f.set_len(sectors * layout::SECTOR as u64)
+            .map_err(|e| e.to_string())?;
+        Ok(Volume { file: f, sectors })
+    }
+
+    fn read_lba(&mut self, lba: u64, _count: u64, buf: &mut [u8]) -> Result<(), String> {
+        self.file
+            .seek(SeekFrom::Start(lba * layout::SECTOR as u64))
+            .and_then(|_| self.file.read_exact(buf))
+            .map_err(|e| format!("read lba {lba}: {e}"))
+    }
+
+    fn write_lba(&mut self, lba: u64, buf: &[u8]) -> Result<(), String> {
+        self.file
+            .seek(SeekFrom::Start(lba * layout::SECTOR as u64))
+            .and_then(|_| self.file.write_all(buf))
+            .map_err(|e| format!("write lba {lba}: {e}"))
+    }
+
+    fn flush(&mut self) -> Result<(), String> {
+        self.file.sync_all().map_err(|e| e.to_string())
+    }
 }
 
 fn cmd_keygen(args: &[String]) -> Result<(), String> {
@@ -74,6 +131,60 @@ fn cmd_keygen(args: &[String]) -> Result<(), String> {
         "wrote {}.seed (keep private) and {}.pub",
         Path::new(&out).display(),
         Path::new(&out).display()
+    );
+    Ok(())
+}
+
+fn cmd_mkvol(args: &[String]) -> Result<(), String> {
+    let image = arg_of(args, "--image").ok_or("mkvol needs --image")?;
+    let size_mb: u64 = match arg_of(args, "--size-mb") {
+        Some(s) => s.parse().map_err(|_| "bad --size-mb")?,
+        None => 16,
+    };
+    let sectors = size_mb * 1024 * 1024 / layout::SECTOR as u64;
+    let mut vol = Volume::create(&PathBuf::from(&image), sectors)?;
+
+    // volume key from host randomness
+    let vol_key: [u8; 32] = std::fs::File::open("/dev/urandom")
+        .and_then(|mut f| {
+            let mut b = [0u8; 32];
+            f.read_exact(&mut b)?;
+            Ok(b)
+        })
+        .map_err(|e| format!("entropy: {e}"))?;
+    let generation: u64 = 1;
+
+    // superblock: slot A active
+    let mut sb = [0u8; layout::SECTOR];
+    layout::write_superblock(&mut sb, Some(layout::SlotId::A), generation, 0, &vol_key);
+    vol.write_lba(layout::SUPERBLOCK_LBA, &sb)?;
+    vol.flush()?;
+    println!("formatted {image}: {size_mb} MiB");
+    Ok(())
+}
+
+fn cmd_inspect(args: &[String]) -> Result<(), String> {
+    let image = arg_of(args, "--image").ok_or("inspect needs --image")?;
+    let mut vol = Volume::open(Path::new(&image))?;
+    let mut sec = [0u8; layout::SECTOR];
+
+    vol.read_lba(0, 1, &mut sec)?;
+    if &sec[0..8] != layout::SB_MAGIC {
+        println!("unformatted volume");
+        return Ok(());
+    }
+    let (active, ga, gb) = layout::parse_superblock(&sec).ok_or("bad superblock version")?;
+    let mut vol_key = [0u8; 32];
+    vol_key.copy_from_slice(&sec[layout::SB_KEY_OFF..layout::SB_KEY_OFF + 32]);
+    println!(
+        "superblock: active={} genA={ga} genB={gb} mac_ok={}",
+        active
+            .map(|s| match s {
+                layout::SlotId::A => "A",
+                layout::SlotId::B => "B",
+            })
+            .unwrap_or("none"),
+        layout::superblock_valid(&vol_key, &sec),
     );
     Ok(())
 }
