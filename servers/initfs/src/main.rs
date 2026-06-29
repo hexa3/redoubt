@@ -4,6 +4,7 @@
 extern crate alloc;
 
 use redoubt_crypto::{ed25519, sha256};
+use redoubt_userlib::msg;
 use redoubt_userlib::{sys, CapSlot};
 
 // initfs: first userspace program, starts everything else
@@ -170,21 +171,108 @@ fn main() -> ! {
             Err(e) => say_num(b"initfs: spawn failed errno ", e, b"\n"),
         }
     }
+    let fs = CapSlot(1);
+    let sup = CapSlot(3);
+    let info = CapSlot(4);
     let stdin = CapSlot(5);
     match redoubt_userlib::spawn(
         SHELL_ELF,
         &[
             (console, redoubt_userlib::R_WRITE),
+            (fs, redoubt_userlib::R_WRITE),
+            (info, redoubt_userlib::R_WRITE),
+            (sup, redoubt_userlib::R_WRITE),
             (stdin, redoubt_userlib::R_WRITE),
         ],
     ) {
         Ok(_t) => say(b"initfs: shell launched\n"),
         Err(_) => say(b"initfs: shell spawn failed\n"),
     }
+
+    serve(console, fs)
+}
+
+fn serve(console: CapSlot, fs: CapSlot) -> ! {
     loop {
-        let _ = redoubt_userlib::sleep(1000);
+        let (_caller, words) = match fs.recv() {
+            Ok(r) => r,
+            Err(e) => sys::exit(e),
+        };
+        let req = msg::unpack(&words);
+        let reply: alloc::vec::Vec<u8> = dispatch_req(&req, console);
+        fs.reply(msg::pack(&reply));
     }
 }
+
+fn dispatch_req(req: &[u8], console: CapSlot) -> alloc::vec::Vec<u8> {
+    if let Some(rest) = req.strip_prefix(b"exec ".as_slice()) {
+        return run_program(trim(rest), console);
+    }
+    b"err: usage 'exec <name>'".to_vec()
+}
+
+fn trim(mut s: &[u8]) -> &[u8] {
+    while let Some(&f) = s.first() {
+        if f == b' ' || f == b'\t' || f == b'\r' {
+            s = &s[1..];
+        } else {
+            break;
+        }
+    }
+    while let Some(&l) = s.last() {
+        if l == b' ' || l == b'\t' || l == b'\r' {
+            s = &s[..s.len() - 1];
+        } else {
+            break;
+        }
+    }
+    s
+}
+
+fn lookup(name: &[u8]) -> Option<&'static [u8]> {
+    store()
+        .iter()
+        .find(|(n, _)| *n == name)
+        .map(|(_, elf)| *elf)
+}
+
+/// exec from the shell: start it with its own console grant, wait for it to exit,
+/// reply with the status. digests got checked at boot, the bytes
+/// we spawn are the same static slice we hashed.
+fn run_program(name: &[u8], console: CapSlot) -> alloc::vec::Vec<u8> {
+    let Some(elf) = lookup(name) else {
+        return b"err: no such program".to_vec();
+    };
+    match redoubt_userlib::spawn(elf, &[(console, redoubt_userlib::R_WRITE)]) {
+        Ok(tid) => match redoubt_userlib::wait_for(tid) {
+            Ok((done_tid, code)) if done_tid == tid => {
+                let mut out = b"ok: '".to_vec();
+                out.extend_from_slice(name);
+                out.extend_from_slice(b"' exited ");
+                push_num(&mut out, code);
+                out
+            }
+            Ok((done_tid, code)) => {
+                let mut out = b"err: reaped unexpected tid ".to_vec();
+                push_num(&mut out, done_tid);
+                out.extend_from_slice(b" code ");
+                push_num(&mut out, code);
+                out
+            }
+            Err(e) => {
+                let mut out = b"err: wait failed errno ".to_vec();
+                push_num(&mut out, e);
+                out
+            }
+        },
+        Err(e) => {
+            let mut out = b"err: spawn failed errno ".to_vec();
+            push_num(&mut out, e);
+            out
+        }
+    }
+}
+
 
 fn push_num(out: &mut alloc::vec::Vec<u8>, mut v: u64) {
     if v == 0 {

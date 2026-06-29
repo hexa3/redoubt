@@ -34,8 +34,9 @@ impl Console {
 fn main() -> ! {
     let console = Console {
         out: CapSlot(0),
-        stdin: CapSlot(1),
+        stdin: CapSlot(4),
     };
+    let initfs = CapSlot(1);
     console.print(b"redoubt shell ready. type 'help'.\n");
     loop {
         console.print(b"> ");
@@ -44,14 +45,14 @@ fn main() -> ! {
         if text.is_empty() {
             continue;
         }
-        if !execute(&console, text) {
+        if !execute(&console, &initfs, text) {
             sys::exit(8); // console lost
         }
     }
 }
 
 /// only false if the console endpoint broke
-fn execute(console: &Console, line: &[u8]) -> bool {
+fn execute(console: &Console, initfs: &CapSlot, line: &[u8]) -> bool {
     let (cmd, rest) = split_cmd(line);
     match cmd {
         b"help" => help(console),
@@ -61,6 +62,8 @@ fn execute(console: &Console, line: &[u8]) -> bool {
             out.push(b'\n');
             console.print(&out)
         }
+        b"hello" => exec_req(console, initfs, b"hello"),
+        b"exec" => exec_req(console, initfs, rest),
         b"uptime" => {
             let mut out: alloc::vec::Vec<u8> = b"up ".to_vec();
             push_num(&mut out, redoubt_userlib::ticks() / 100);
@@ -92,6 +95,30 @@ fn execute(console: &Console, line: &[u8]) -> bool {
 
 fn help(console: &Console) -> bool {
     console.print(b"commands: help, echo <text>, uptime, stats, reboot\n")
+}
+
+fn err_print(console: &Console, what: &[u8], e: u64) -> bool {
+    let mut out: alloc::vec::Vec<u8> = alloc::vec![SOH as u8];
+    out.clear();
+    out.extend_from_slice(what);
+    out.extend_from_slice(b" (errno ");
+    push_num(&mut out, e);
+    out.extend_from_slice(b")\n");
+    console.print(&out)
+}
+
+fn exec_req(console: &Console, initfs: &CapSlot, name: &[u8]) -> bool {
+    let mut req = alloc::vec::Vec::with_capacity(name.len() + 5);
+    req.extend_from_slice(b"exec ");
+    req.extend_from_slice(name);
+    match initfs.call(msg::pack(&req)) {
+        Ok(reply) => {
+            let mut out = msg::unpack(&reply);
+            out.push(b'\n');
+            console.print(&out)
+        }
+        Err(e) => err_print(console, b"exec request failed", e),
+    }
 }
 
 fn split_cmd(line: &[u8]) -> (&[u8], &[u8]) {
