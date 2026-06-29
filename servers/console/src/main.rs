@@ -7,10 +7,19 @@ use core::mem;
 use redoubt_userlib::msg;
 use redoubt_userlib::{sys, CapSlot};
 
-// console: prints what other tasks send it (slot 0) and gives typed
-// lines to whoever asks with "read" on stdin (slot 1)
+// redoubt-console: the console server, everything you see and type goes through it.
+//
+// two endpoints, one direction each. slot 0 "console" is output: text
+// starting with SOH prints as is, other messages print with a [tid N]
+// prefix and get ack'd. calls here always finish right away. slot 1
+// "stdin" is input: "read" gives back one whole line. while a line is
+// open, that endpoint's call slot stays taken (kernel rule), but that
+// only blocks stdin, output still goes.
+//
+// the main loop never waits on just one thing: short recv timeouts on
+// both endpoints, keyboard polls that don't wait in between, echo right when
+// a key is pressed, no matter who is reading.
 
-// messages starting with SOH get printed as is (no [tid] prefix)
 const SOH: u8 = 0x01;
 /// longest line the editor takes, after that it just ignores keys
 const LINE_MAX: usize = 72;
@@ -124,12 +133,13 @@ impl Editor {
 
 #[no_mangle]
 fn main() -> ! {
-    redoubt_userlib::set_name("console");
     sys::debug_write(b"console: server up\n");
     let out = CapSlot(0);
     let stdin = CapSlot(1);
     let mut ed = Editor::default();
     let mut kbuf = [0u8; 16];
+    // a "read" on stdin takes that endpoint's one active call
+    // slot until the line is done. output keeps going the whole time.
     let mut read_open = false;
 
     loop {
@@ -154,7 +164,7 @@ fn main() -> ! {
             }
         }
 
-        // ---- output side ----
+        // ---- output side: every message finishes right now ----
         match out.recv_until(redoubt_userlib::ticks() + 10) {
             Ok((tid, words)) => {
                 let text = msg::unpack(&words);
@@ -175,7 +185,7 @@ fn main() -> ! {
             Err(e) => sys::exit(e),
         }
 
-        // ---- keyboard ----
+        // ---- empty the keyboard without ever waiting ----
         loop {
             match redoubt_userlib::input_try_read(&mut kbuf) {
                 Ok(0) => break,
