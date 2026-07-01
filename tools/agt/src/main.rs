@@ -32,7 +32,7 @@ fn main() {
 fn usage() -> Result<(), String> {
     println!(
         "usage:\n  redoubt-tools keygen --out <prefix>\n  \
-         redoubt-tools mkvol --image <img> [--size-mb N]\n  \
+         redoubt-tools mkvol --image <img> [--size-mb N] --key <prefix>\n  \
          redoubt-tools inspect --image <img>"
     );
     Ok(())
@@ -47,6 +47,12 @@ fn arg_of(args: &[String], flag: &str) -> Option<String> {
 
 fn hex_encode(b: &[u8]) -> String {
     b.iter().map(|x| format!("{x:02x}")).collect()
+}
+
+fn hex_decode(s: &str) -> Result<Vec<u8>, String> {
+    (0..s.len() / 2)
+        .map(|i| u8::from_str_radix(&s[i * 2..i * 2 + 2], 16).map_err(|e| format!("bad hex: {e}")))
+        .collect()
 }
 
 struct Volume {
@@ -99,7 +105,26 @@ impl Volume {
     }
 }
 
+/// the factory system definition that goes into slot A when formatting. has to
+/// match storaged's built in recovery default.
+pub const FACTORY_PAYLOAD: &str = "\
+# redoubt system definition v1
+device-id=redoubt-dev-01
+min-generation=1
+service heart autostart restart
+";
+
 const FACTORY_CONFIG: &str = "hostname=redoubt-dev-01\n";
+
+fn load_key(prefix: &str) -> Result<[u8; 32], String> {
+    let seed_path = PathBuf::from(format!("{prefix}.seed"));
+    let text = std::fs::read_to_string(&seed_path)
+        .map_err(|e| format!("read {}: {e}", seed_path.display()))?;
+    let mut seed = [0u8; 32];
+    let raw = hex_decode(text.trim())?;
+    seed.copy_from_slice(&raw);
+    Ok(seed)
+}
 
 fn cmd_keygen(args: &[String]) -> Result<(), String> {
     let out = arg_of(args, "--out").ok_or("keygen needs --out <prefix>")?;
@@ -151,11 +176,13 @@ fn cmd_keygen(args: &[String]) -> Result<(), String> {
 
 fn cmd_mkvol(args: &[String]) -> Result<(), String> {
     let image = arg_of(args, "--image").ok_or("mkvol needs --image")?;
+    let key_prefix = arg_of(args, "--key").unwrap_or_else(|| "keys/redoubt-dev".into());
     let size_mb: u64 = match arg_of(args, "--size-mb") {
         Some(s) => s.parse().map_err(|_| "bad --size-mb")?,
         None => 16,
     };
     let sectors = size_mb * 1024 * 1024 / layout::SECTOR as u64;
+
     let path = PathBuf::from(&image);
     let mut vol = if path.exists() {
         // don't wipe a volume that's already formatted
@@ -170,6 +197,9 @@ fn cmd_mkvol(args: &[String]) -> Result<(), String> {
         Volume::create(&path, sectors)?
     };
 
+    let seed = load_key(&key_prefix)?;
+    let signature_holder = seed; // naming clarity below
+
     // volume key from host randomness
     let vol_key: [u8; 32] = std::fs::File::open("/dev/urandom")
         .and_then(|mut f| {
@@ -178,6 +208,9 @@ fn cmd_mkvol(args: &[String]) -> Result<(), String> {
             Ok(b)
         })
         .map_err(|e| format!("entropy: {e}"))?;
+
+    let payload = FACTORY_PAYLOAD.as_bytes();
+    let sig = ed25519::sign(&signature_holder, payload);
     let generation: u64 = 1;
 
     // superblock: slot A active
@@ -189,9 +222,56 @@ fn cmd_mkvol(args: &[String]) -> Result<(), String> {
     let mut cfg = [0u8; layout::SECTOR];
     layout::write_config(&mut cfg, 0, FACTORY_CONFIG.as_bytes(), &vol_key);
     vol.write_lba(layout::CONFIG_LBA, &cfg)?;
+
+    // slot A header + encrypted payload
+    write_slot(
+        &mut vol,
+        layout::SlotId::A,
+        generation,
+        payload,
+        &sig,
+        &vol_key,
+    )?;
+    // slot B left empty (state byte zero, the header is all zeros)
+
     vol.flush()?;
-    println!("formatted {image}: {size_mb} MiB");
+    println!("formatted {image}: {} MiB, gen {generation} active on A", {
+        let s = vol.sectors;
+        s * layout::SECTOR as u64 / (1024 * 1024)
+    });
     Ok(())
+}
+
+/// write one slot: header + ciphertext + mac
+fn write_slot(
+    vol: &mut Volume,
+    slot: layout::SlotId,
+    generation: u64,
+    payload: &[u8],
+    sig: &[u8; 64],
+    vol_key: &[u8; 32],
+) -> Result<(), String> {
+    let mut hdr = [0u8; layout::SECTOR];
+    layout::write_slot_header(
+        &mut hdr,
+        slot,
+        layout::SLOT_STATE_VALID,
+        generation,
+        payload,
+        sig,
+    );
+    let nonce = slot.data_nonce(b'S', generation);
+    let mut ct = payload.to_vec();
+    redoubt_crypto::chacha20::xor_stream(vol_key, 0, &nonce, &mut ct);
+    let mac = layout::slot_mac(vol_key, &hdr, &ct);
+    hdr[layout::HDR_MAC_OFF..layout::HDR_MAC_OFF + 32].copy_from_slice(&mac);
+
+    // payload area: ciphertext padded with zeros
+    let mut region = vec![0u8; layout::PAYLOAD_CAP];
+    region[..ct.len()].copy_from_slice(&ct);
+
+    vol.write_lba(slot.hdr_lba(), &hdr)?;
+    vol.write_lba(slot.payload_lba(), &region)
 }
 
 fn cmd_inspect(args: &[String]) -> Result<(), String> {

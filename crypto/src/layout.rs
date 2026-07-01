@@ -8,11 +8,16 @@
 //!   LBA 1            runtime config (key value overrides, mac'd,
 //!                    has a generation counter, not part of the signed image)
 //!   LBA 2            slot A header
-//!   LBA 4..1027      slot A payload
+//!   LBA 4..1027      slot A payload (signed system stuff, encrypted)
 //!   LBA 1034         slot B header
 //!   LBA 1036..2059   slot B payload
 //!
 //! security stuff (dev setup only):
+//! - the system definition (service list, identity) is signed
+//!   with ed25519, the public key is baked into the programs that check it.
+//! - payloads on disk are chacha20 encrypted and hmac tagged with the
+//!   volume key. on the dev setup the volume key just sits in the
+//!   superblock (in plaintext lol). a real version would put it in a TPM.
 //! - runtime key value overrides are mac'd but not signed on purpose:
 //!   its state that changes, not code or rules.
 
@@ -30,9 +35,14 @@ pub const SLOT_B_HDR_LBA: u64 = 1034;
 
 pub const SLOT_B_PAYLOAD_LBA: u64 = 1036;
 
+/// how many payload bytes fit in a slot
+pub const PAYLOAD_CAP: usize = 1000 * SECTOR;
+
 pub const SB_MAGIC: &[u8; 8] = b"RDBTVOL\x00";
 
 pub const CFG_MAGIC: &[u8; 8] = b"RDBTCFG\x00";
+
+pub const SLOT_MAGIC: &[u8; 8] = b"RDBTSLT\x00";
 
 pub const VOL_FORMAT_VERSION: u32 = 1;
 
@@ -97,6 +107,8 @@ pub fn seal_nonce(gen: u64) -> [u8; 12] {
     n
 }
 
+// ------------------------------------------------------------ superblock
+
 pub const SB_KEY_OFF: usize = 0x28;
 
 pub const SB_MAC_OFF: usize = 0x48;
@@ -156,6 +168,8 @@ pub fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
     acc == 0
 }
 
+// --------------------------------------------------------- runtime config
+
 pub const CFG_TEXT_MAX: usize = 400;
 
 /// read a runtime config sector into text (empty if it's not formatted)
@@ -186,4 +200,83 @@ pub fn write_config(sec: &mut [u8], gen: u64, text: &[u8], key: &[u8; 32]) {
 
 pub fn config_mac(key: &[u8; 32], sec: &[u8]) -> [u8; 32] {
     super::hmac::HmacSha256::oneshot(key, &sec[..448])
+}
+
+// ------------------------------------------------------------------ slots
+
+pub const SLOT_STATE_EMPTY: u8 = 0;
+
+pub const SLOT_STATE_VALID: u8 = 1;
+
+pub const SLOT_STATE_BAD: u8 = 2;
+
+pub const HDR_SIG_OFF: usize = 0x40;
+pub const HDR_MAC_OFF: usize = 0x80;
+
+pub const HDR_MAC_END: usize = 0xA0;
+
+/// slot header fields
+pub struct SlotHeader {
+    pub slot: SlotId,
+    pub state: u8,
+    pub generation: u64,
+    pub payload_len: u32,
+    pub payload_sha: [u8; 32],
+    pub signature: [u8; 64],
+}
+
+pub fn parse_slot_header(hdr: &[u8]) -> Option<SlotHeader> {
+    if hdr.len() < SECTOR || &hdr[0..8] != SLOT_MAGIC {
+        return None;
+    }
+    let slot = SlotId::from_num(hdr[8] as u32)?;
+    let state = hdr[9];
+    Some(SlotHeader {
+        slot,
+        state,
+        generation: u64::from_le_bytes(hdr[16..24].try_into().ok()?),
+        payload_len: u32::from_le_bytes(hdr[24..28].try_into().ok()?),
+        payload_sha: hdr[32..64].try_into().ok()?,
+        signature: hdr[HDR_SIG_OFF..HDR_SIG_OFF + 64].try_into().ok()?,
+    })
+}
+
+/// write the header fields into `hdr`, the mac area at the end stays zero
+/// (caller computes it over the ciphertext and puts it at HDR_MAC_OFF)
+pub fn write_slot_header(
+    hdr: &mut [u8],
+    slot: SlotId,
+    state: u8,
+    generation: u64,
+    payload: &[u8],
+    signature: &[u8; 64],
+) {
+    assert!(payload.len() <= PAYLOAD_CAP);
+    for b in hdr.iter_mut() {
+        *b = 0;
+    }
+    hdr[0..8].copy_from_slice(SLOT_MAGIC);
+    hdr[8] = match slot {
+        SlotId::A => 1,
+        SlotId::B => 2,
+    };
+    hdr[9] = state;
+    hdr[16..24].copy_from_slice(&generation.to_le_bytes());
+    hdr[24..28].copy_from_slice(&(payload.len() as u32).to_le_bytes());
+    hdr[32..64].copy_from_slice(&super::sha256::sha256(payload));
+    hdr[HDR_SIG_OFF..HDR_SIG_OFF + 64].copy_from_slice(signature);
+}
+
+/// mac that ties the header fields to this slot's ciphertext
+pub fn slot_mac(key: &[u8; 32], hdr: &[u8], ciphertext: &[u8]) -> [u8; 32] {
+    let mut h = super::hmac::HmacSha256::new(key);
+    h.update(&hdr[..HDR_MAC_OFF]);
+    h.update(ciphertext);
+    h.finalize()
+}
+
+pub fn slot_mac_ok(key: &[u8; 32], hdr: &[u8], ciphertext: &[u8]) -> bool {
+    let expect = slot_mac(key, hdr, ciphertext);
+    let got = &hdr[HDR_MAC_OFF..HDR_MAC_OFF + 32];
+    constant_time_eq(&expect, got)
 }
