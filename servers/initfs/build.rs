@@ -37,6 +37,10 @@ fn main() {
             "CARGO_BIN_FILE_REDOUBT_FAULT_TEST_redoubt-fault-test",
         ),
         ("shell", "CARGO_BIN_FILE_REDOUBT_SHELL_redoubt-shell"),
+        (
+            "storaged",
+            "CARGO_BIN_FILE_REDOUBT_STORAGED_redoubt-storaged",
+        ),
     ] {
         match std::env::var_os(var) {
             Some(p) => programs.push((name.to_string(), PathBuf::from(p))),

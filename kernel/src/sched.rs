@@ -20,8 +20,6 @@ use crate::trap;
 use crate::trap::TrapFrame;
 
 static CURRENT: spin::Mutex<Option<usize>> = spin::Mutex::new(None);
-/// print the idle task table once at boot. printing it for every
-/// key would spam both the screen and the serial log.
 static READY: spin::Mutex<VecDeque<usize>> = spin::Mutex::new(VecDeque::new());
 /// print the idle task table once at boot. printing it for every
 /// key would spam both the screen and the serial log.
@@ -112,6 +110,7 @@ unsafe fn do_handle_trap(frame_ptr: *mut TrapFrame, vector: u64) -> *mut TrapFra
     task::drain_reaper();
     match vector {
         trap::VECTOR_TIMER => {
+            // we only ever take the timer in user mode; eoi + preempt
             unsafe { PICS.lock().notify_end_of_interrupt(interrupts::TIMER_IRQ) };
             interrupts::bump_tick();
             wake_expired();

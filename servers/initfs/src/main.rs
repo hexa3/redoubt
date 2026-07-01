@@ -18,12 +18,22 @@ static PUB_HEX: &str = env!("REDOUBT_STORE_PUB");
 static HELLO_ELF: &[u8] = include_bytes!(env!("REDOUBT_ELF_HELLO"));
 static FAULT_TEST_ELF: &[u8] = include_bytes!(env!("REDOUBT_ELF_FAULT_TEST"));
 static SHELL_ELF: &[u8] = include_bytes!(env!("REDOUBT_ELF_SHELL"));
+static STORAGED_ELF: &[u8] = include_bytes!(env!("REDOUBT_ELF_STORAGED"));
 
-fn store() -> [(&'static [u8], &'static [u8]); 3] {
+/// the kernel puts the whole disk block cap at our slot 6 if theres a volume
+/// disk exists. check cheaply with a narrowed derive.
+fn block_present() -> bool {
+    CapSlot(6)
+        .derive_block(redoubt_userlib::R_READ, 0, 1)
+        .is_ok()
+}
+
+fn store() -> [(&'static [u8], &'static [u8]); 4] {
     [
         (b"hello", HELLO_ELF),
         (b"fault-test", FAULT_TEST_ELF),
         (b"shell", SHELL_ELF),
+        (b"storaged", STORAGED_ELF),
     ]
 }
 
@@ -163,9 +173,34 @@ fn main() -> ! {
     }
 
     let fs = CapSlot(1);
+    let cfg = CapSlot(2);
     let sup = CapSlot(3);
     let info = CapSlot(4);
     let stdin = CapSlot(5);
+
+    let storaged_grants: alloc::vec::Vec<(CapSlot, u64)> = {
+        let mut v = alloc::vec![
+            (console, redoubt_userlib::R_WRITE),
+            (info, redoubt_userlib::R_READ | redoubt_userlib::R_WRITE),
+            (cfg, redoubt_userlib::R_READ | redoubt_userlib::R_WRITE),
+        ];
+        if block_present() {
+            v.push((
+                CapSlot(6),
+                redoubt_userlib::R_READ | redoubt_userlib::R_WRITE | redoubt_userlib::R_GRANT,
+            ));
+        }
+        v
+    };
+    let _storaged = match redoubt_userlib::spawn(STORAGED_ELF, &storaged_grants) {
+        Ok(t) => t,
+        Err(e) => {
+            say_num(b"initfs: STORAGED SPAWN FAILED errno ", e, b"\n");
+            sys::exit(5);
+        }
+    };
+    say(b"initfs: storaged launched\n");
+
     match redoubt_userlib::spawn(
         SHELL_ELF,
         &[
