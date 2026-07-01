@@ -5,14 +5,22 @@
 //!
 //!   LBA 0            superblock (magic, active slot, generations,
 //!                    dev volume key, hmac tag)
+//!   LBA 1            runtime config (key value overrides, mac'd,
+//!                    has a generation counter, not part of the signed image)
 //!   LBA 2            slot A header
 //!   LBA 4..1027      slot A payload
 //!   LBA 1034         slot B header
 //!   LBA 1036..2059   slot B payload
+//!
+//! security stuff (dev setup only):
+//! - runtime key value overrides are mac'd but not signed on purpose:
+//!   its state that changes, not code or rules.
 
 pub const SECTOR: usize = 512;
 
 pub const SUPERBLOCK_LBA: u64 = 0;
+
+pub const CONFIG_LBA: u64 = 1;
 
 pub const SLOT_A_HDR_LBA: u64 = 2;
 
@@ -23,6 +31,8 @@ pub const SLOT_B_HDR_LBA: u64 = 1034;
 pub const SLOT_B_PAYLOAD_LBA: u64 = 1036;
 
 pub const SB_MAGIC: &[u8; 8] = b"RDBTVOL\x00";
+
+pub const CFG_MAGIC: &[u8; 8] = b"RDBTCFG\x00";
 
 pub const VOL_FORMAT_VERSION: u32 = 1;
 
@@ -136,4 +146,36 @@ pub fn superblock_valid(key: &[u8; 32], sb: &[u8]) -> bool {
     let expect = superblock_mac(key, sb);
     let got = &sb[SB_MAC_OFF..SB_MAC_OFF + 32];
     expect[..] == got[..]
+}
+
+pub const CFG_TEXT_MAX: usize = 400;
+
+/// read a runtime config sector into text (empty if it's not formatted)
+/// caller checks it with `config_mac`
+pub fn parse_config(sec: &[u8]) -> Option<([u8; 32], u64, &[u8])> {
+    if sec.len() < SECTOR || &sec[0..8] != CFG_MAGIC {
+        return None;
+    }
+    let gen = u64::from_le_bytes(sec[8..16].try_into().ok()?);
+    let len = u16::from_le_bytes(sec[16..18].try_into().ok()?) as usize;
+    let mut mac = [0u8; 32];
+    mac.copy_from_slice(&sec[448..480]);
+    Some((mac, gen, &sec[32..32 + len]))
+}
+
+pub fn write_config(sec: &mut [u8], gen: u64, text: &[u8], key: &[u8; 32]) {
+    assert!(text.len() <= CFG_TEXT_MAX);
+    for b in sec.iter_mut() {
+        *b = 0;
+    }
+    sec[0..8].copy_from_slice(CFG_MAGIC);
+    sec[8..16].copy_from_slice(&gen.to_le_bytes());
+    sec[16..18].copy_from_slice(&(text.len() as u16).to_le_bytes());
+    sec[32..32 + text.len()].copy_from_slice(text);
+    let mac = super::hmac::HmacSha256::oneshot(key, &sec[..448]);
+    sec[448..480].copy_from_slice(&mac);
+}
+
+pub fn config_mac(key: &[u8; 32], sec: &[u8]) -> [u8; 32] {
+    super::hmac::HmacSha256::oneshot(key, &sec[..448])
 }

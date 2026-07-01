@@ -89,6 +89,8 @@ impl Volume {
     }
 }
 
+const FACTORY_CONFIG: &str = "hostname=redoubt-dev-01\n";
+
 fn cmd_keygen(args: &[String]) -> Result<(), String> {
     let out = arg_of(args, "--out").ok_or("keygen needs --out <prefix>")?;
     let prefix = PathBuf::from(&out);
@@ -158,6 +160,11 @@ fn cmd_mkvol(args: &[String]) -> Result<(), String> {
     let mut sb = [0u8; layout::SECTOR];
     layout::write_superblock(&mut sb, Some(layout::SlotId::A), generation, 0, &vol_key);
     vol.write_lba(layout::SUPERBLOCK_LBA, &sb)?;
+
+    // empty runtime config with hostname default
+    let mut cfg = [0u8; layout::SECTOR];
+    layout::write_config(&mut cfg, 0, FACTORY_CONFIG.as_bytes(), &vol_key);
+    vol.write_lba(layout::CONFIG_LBA, &cfg)?;
     vol.flush()?;
     println!("formatted {image}: {size_mb} MiB");
     Ok(())
