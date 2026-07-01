@@ -3,8 +3,8 @@
 
 extern crate alloc;
 
-use redoubt_crypto::hmac;
 use redoubt_crypto::layout;
+use redoubt_crypto::{ed25519, hmac, sha256};
 use redoubt_userlib::msg;
 use redoubt_userlib::{sys, CapSlot};
 
@@ -13,11 +13,32 @@ use redoubt_userlib::{sys, CapSlot};
 // caps from initfs: slot 0 console, slot 1 query endpoint, slot 2 config
 // endpoint, slot 3 the disk (block cap, only if there is a disk)
 
+const SLOT_PAYLOAD_SECTORS: u64 = (layout::PAYLOAD_CAP / layout::SECTOR) as u64;
+
 /// built in factory defaults: what recovery mode serves, exactly
 /// what `redoubt-tools mkvol` signs as generation 1.
 pub const FACTORY_PAYLOAD: &[u8] =
     b"# redoubt system definition v1\ndevice-id=redoubt-dev-01\nmin-generation=1\nservice heart autostart restart\n";
 const FACTORY_CONFIG: &[u8] = b"hostname=redoubt-dev-01\n";
+
+static PUB_KEY_BYTES: &[u8] = include_bytes!(env!("REDOUBT_STORE_PUB_FILE"));
+
+fn pub_key() -> [u8; ed25519::PUBLIC_LEN] {
+    let mut k = [0u8; 32];
+    let hex = core::str::from_utf8(PUB_KEY_BYTES).unwrap_or("").trim();
+    for i in 0..32 {
+        k[i] = u8::from_str_radix(hex.get(i * 2..i * 2 + 2).unwrap_or("zz"), 16).unwrap_or(0);
+    }
+    k
+}
+
+/// one shared 512 KiB buffer for checking/loading slot payloads, in .bss
+/// not on the stack
+static mut WORKSPACE: [u8; layout::PAYLOAD_CAP] = [0u8; layout::PAYLOAD_CAP];
+
+fn workspace() -> &'static mut [u8; layout::PAYLOAD_CAP] {
+    unsafe { &mut *core::ptr::addr_of_mut!(WORKSPACE) }
+}
 
 struct RosterEntry {
     name: alloc::string::String,
@@ -49,6 +70,7 @@ fn main() -> ! {
         device_id: find_kv(FACTORY_PAYLOAD, b"device-id")
             .unwrap_or(b"redoubt-device")
             .to_vec(),
+        pubkey: pub_key(),
     };
 
     match block {
@@ -70,6 +92,7 @@ struct State {
     cfg_gen: u64,
     roster: alloc::vec::Vec<RosterEntry>,
     device_id: alloc::vec::Vec<u8>,
+    pubkey: [u8; 32],
 }
 
 fn say(console: CapSlot, s: &[u8]) {
@@ -196,26 +219,80 @@ fn mount(st: &mut State, cap: CapSlot, console: CapSlot) {
         return;
     }
     if &sec[0..8] != layout::SB_MAGIC {
-        say(console, b"[storaged] volume unformatted: RECOVERY mode\n");
+        say(
+            console,
+            b"[storaged] volume unformatted: RECOVERY (stage an update to install)\n",
+        );
         return;
     }
     let mut key = [0u8; 32];
     key.copy_from_slice(&sec[layout::SB_KEY_OFF..layout::SB_KEY_OFF + 32]);
-    if !layout::superblock_valid(&key, &sec) {
+    // keep the candidate key even if the superblock mac is broken. slot
+    // checking below still needs an hmac, plaintext digest, and baked in
+    // ed25519 signature.
+    st.vol_key = key;
+    let parsed_sb = layout::parse_superblock(&sec);
+    let superblock_ok = parsed_sb.is_some() && layout::superblock_valid(&key, &sec);
+    let (active_sb, gen_a, gen_b) = parsed_sb.unwrap_or((None, 0, 0));
+    let mut gens = [gen_a, gen_b];
+
+    // ---- check A/B and roll back automatically ----
+    let mut active = active_sb;
+    if !superblock_ok {
         say(console, b"[storaged] superblock corrupt: RECOVERY mode\n");
         return;
     }
-    let Some((active, gen_a, gen_b)) = layout::parse_superblock(&sec) else {
+    if !slot_validates(cap, &key, active, &st.pubkey) {
+        if let Some(a) = active {
+            zero_header(cap, a);
+            let mut line: alloc::vec::Vec<u8> = b"rollback slot ".to_vec();
+            line.push(if a.num() == 1 { b'A' } else { b'B' });
+            // keep the recovery message the user sees inside one ipc
+            // payload. longer lines get split by print_split and another
+            // service might print something between chunks.
+            say(console, b"[store] active invalid; rollback\n");
+        }
+        let other = match active.map(|s| s.other()) {
+            Some(o) => Some(o),
+            None => None,
+        };
+        if let Some(o) = other {
+            if slot_validates(cap, &key, Some(o), &st.pubkey) {
+                active = Some(o);
+            } else {
+                active = None;
+            }
+        }
+    }
+
+    let Some(active) = active else {
+        say(console, b"[storaged] no verifiable slot: RECOVERY mode\n");
+        st.vol_key = key;
+        st.active = None;
         return;
     };
-    st.vol_key = key;
-    st.active = active;
-    st.generation = if active == Some(layout::SlotId::B) {
-        gen_b
-    } else {
-        gen_a
-    };
-    st.recovery = false;
+
+    // ---- load the winning payload ----
+    let idx = (active.num() - 1) as usize;
+    let plain = workspace();
+    match validate_and_load(cap, &key, active, &st.pubkey, plain.as_mut()) {
+        Some((len, gen)) => {
+            st.vol_key = key;
+            st.active = Some(active);
+            st.generation = gen;
+            gens[idx] = gen;
+            st.payload.clear();
+            st.payload.extend_from_slice(&plain[..len]);
+            st.roster = parse_roster(&st.payload);
+            st.device_id = find_kv(&st.payload, b"device-id").unwrap_or(b"?").to_vec();
+            st.recovery = false;
+        }
+        None => {
+            say(console, b"[storaged] payload verify failed: RECOVERY\n");
+            st.vol_key = key;
+            return;
+        }
+    }
 
     // ---- runtime config overrides ----
     if br(cap, layout::CONFIG_LBA, 1, &mut sec) && &sec[0..8] == layout::CFG_MAGIC {
@@ -236,10 +313,104 @@ fn mount(st: &mut State, cap: CapSlot, console: CapSlot) {
         }
     }
 
-    let mut banner: alloc::vec::Vec<u8> = b"[storaged] mounted gen ".to_vec();
-    push_num(&mut banner, st.generation);
-    banner.push(b'\n');
+    let mut banner: alloc::vec::Vec<u8> = b"[storaged] mounted slot ".to_vec();
+    banner.push(if active.num() == 1 { b'A' } else { b'B' });
+    banner.extend_from_slice(b" gen ");
+    push_num(&mut banner, gens[idx]);
+    banner.extend_from_slice(b"; ");
+    push_num(&mut banner, st.roster.len() as u64);
+    banner.extend_from_slice(b" service(s)\n");
     say(console, &banner);
+}
+
+/// check a slot while streaming it: parse header, state, ciphertext hmac, decrypt,
+/// digest, ed25519 signature over the plaintext. returns (payload_len, gen)
+fn validate_and_load(
+    cap: CapSlot,
+    key: &[u8; 32],
+    slot: layout::SlotId,
+    pubkey: &[u8; 32],
+    out: &mut [u8],
+) -> Option<(usize, u64)> {
+    let mut hdr_sec = [0u8; layout::SECTOR];
+    if !br(cap, slot.hdr_lba(), 1, &mut hdr_sec) {
+        return None;
+    }
+    let hdr = layout::parse_slot_header(&hdr_sec)?;
+    // note: hdr.slot is just info, sealed images work in either slot (the
+    // same package can go into A or B). all the security fields (mac, digest,
+    // signature, generation) don't depend on the slot.
+    if hdr.state != layout::SLOT_STATE_VALID {
+        return None;
+    }
+    let len = hdr.payload_len as usize;
+    if len == 0 || len > layout::PAYLOAD_CAP || out.len() < len {
+        return None;
+    }
+
+    // ciphertext check: MAC(header prefix || ciphertext)
+    let mut h = hmac::HmacSha256::new(key);
+    h.update(&hdr_sec[..layout::HDR_MAC_OFF]);
+
+    // decrypt in place while running the mac over the raw ciphertext
+    let mut lba = slot.payload_lba();
+    let mut done = 0usize;
+    let nonce = layout::seal_nonce(hdr.generation);
+    while done < len {
+        let take = (len - done).min(8 * layout::SECTOR);
+        let sectors = ((take + layout::SECTOR - 1) / layout::SECTOR) as u16;
+        let buf = &mut out[done..done + sectors as usize * layout::SECTOR];
+        if !br(cap, lba, sectors, buf) {
+            return None;
+        }
+        h.update(&buf[..take]);
+        redoubt_crypto::chacha20::xor_stream(key, 0, &nonce, &mut buf[..take]);
+        lba += sectors as u64;
+        done += take;
+    }
+    let expect_mac = h.finalize();
+    let got_mac = &hdr_sec[layout::HDR_MAC_OFF..layout::HDR_MAC_OFF + 32];
+    if !layout::constant_time_eq(&expect_mac, got_mac) {
+        return None;
+    }
+
+    let digest = sha256::sha256(&out[..len]);
+    if !layout::constant_time_eq(&digest, &hdr.payload_sha) {
+        return None;
+    }
+    if ed25519::verify(pubkey, &out[..len], &hdr.signature) != Ok(()) {
+        return None;
+    }
+    Some((len, hdr.generation))
+}
+
+fn zero_header(cap: CapSlot, slot: layout::SlotId) {
+    let zeros = [0u8; layout::SECTOR];
+    bw(cap, slot.hdr_lba(), 1, &zeros);
+}
+
+fn slot_validates(
+    cap: CapSlot,
+    key: &[u8; 32],
+    slot: Option<layout::SlotId>,
+    pubkey: &[u8; 32],
+) -> bool {
+    let Some(slot) = slot else { return false };
+    validate_and_load(cap, key, slot, pubkey, workspace()).is_some()
+}
+
+fn slot_status_text(st: &State) -> alloc::vec::Vec<u8> {
+    match (st.recovery, st.active) {
+        (true, _) => b"recovery".to_vec(),
+        (false, Some(s)) => {
+            let mut v = alloc::vec::Vec::new();
+            v.push(if s.num() == 1 { b'A' } else { b'B' });
+            v.extend_from_slice(b" gen ");
+            push_num(&mut v, st.generation);
+            v
+        }
+        _ => b"unknown".to_vec(),
+    }
 }
 
 fn serve(
@@ -262,15 +433,7 @@ fn serve(
 
 fn handle_query(st: &mut State, console: CapSlot, req: &[u8]) -> alloc::vec::Vec<u8> {
     if req == b"slot" {
-        let mut v = b"slot ".to_vec();
-        v.push(match st.active {
-            Some(layout::SlotId::A) => b'A',
-            Some(layout::SlotId::B) => b'B',
-            None => b'-',
-        });
-        v.extend_from_slice(b" gen ");
-        push_num(&mut v, st.generation);
-        return v;
+        return slot_status_text(st);
     }
     if let Some(rest) = strip_prefix(req, b"get ") {
         let key = trim(rest);
