@@ -61,11 +61,12 @@ pub fn block(key: &[u8; KEY_LEN], counter: u32, nonce: &[u8; NONCE_LEN]) -> [u8;
 
 /// xor `data` with the keystream starting at block `counter`
 pub fn xor_stream(key: &[u8; KEY_LEN], counter: u32, nonce: &[u8; NONCE_LEN], data: &mut [u8]) {
+    let mut ctr = counter;
     for chunk in data.chunks_mut(64) {
-        let ks = block(key, counter, nonce);
+        let ks = block(key, ctr, nonce);
         for (b, k) in chunk.iter_mut().zip(ks.iter()) {
             *b ^= k;
         }
+        ctr = ctr.wrapping_add(1);
     }
 }
-
