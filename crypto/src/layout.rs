@@ -1,5 +1,5 @@
-//! where everything lives on the redoubt volume. the plan is for the
-//! host tools and storaged to both use this file.
+//! where everything lives on the redoubt volume. the host
+//! tools (`redoubt-tools`) and storaged both use this file.
 //!
 //! layout (512 byte sectors, 16 MiB volume by default):
 //!

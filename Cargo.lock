@@ -320,6 +320,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "redoubt-storaged"
+version = "0.1.0"
+dependencies = [
+ "redoubt-crypto",
+ "redoubt-userlib",
+]
+
+[[package]]
 name = "redoubt-tools"
 version = "0.1.0"
 dependencies = [

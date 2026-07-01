@@ -1,0 +1,14 @@
+[package]
+name = "redoubt-storaged"
+version = "0.1.0"
+edition = "2021"
+
+[[bin]]
+name = "redoubt-storaged"
+path = "src/main.rs"
+test = false
+
+[dependencies]
+redoubt-userlib = { path = "../../userlib" }
+redoubt-crypto = { path = "../../crypto" }
+
