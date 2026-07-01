@@ -1,3 +1,13 @@
+//! redoubt-tools: host side tools for making redoubt volumes and packages.
+//!
+//! commands:
+//!   keygen   - make an ed25519 dev signing pair
+//!   mkvol    - make/format the volume (store.img)
+//!   inspect  - print volume/slot/audit state
+//!
+//! real signing keys should come from outside the repo, the dev pair under
+//! keys/dev is only for qemu.
+
 use std::fs::OpenOptions;
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
@@ -137,6 +147,8 @@ fn cmd_keygen(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
+// ------------------------------------------------------------------ mkvol
+
 fn cmd_mkvol(args: &[String]) -> Result<(), String> {
     let image = arg_of(args, "--image").ok_or("mkvol needs --image")?;
     let size_mb: u64 = match arg_of(args, "--size-mb") {
@@ -144,7 +156,19 @@ fn cmd_mkvol(args: &[String]) -> Result<(), String> {
         None => 16,
     };
     let sectors = size_mb * 1024 * 1024 / layout::SECTOR as u64;
-    let mut vol = Volume::create(&PathBuf::from(&image), sectors)?;
+    let path = PathBuf::from(&image);
+    let mut vol = if path.exists() {
+        // don't wipe a volume that's already formatted
+        let mut v = Volume::open(&path)?;
+        let mut sb = [0u8; layout::SECTOR];
+        v.read_lba(0, 1, &mut sb)?;
+        if &sb[0..8] == layout::SB_MAGIC {
+            return Err(format!("{image} is already formatted; delete it first"));
+        }
+        v
+    } else {
+        Volume::create(&path, sectors)?
+    };
 
     // volume key from host randomness
     let vol_key: [u8; 32] = std::fs::File::open("/dev/urandom")
