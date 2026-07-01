@@ -37,6 +37,7 @@ fn main() -> ! {
         stdin: CapSlot(4),
     };
     let initfs = CapSlot(1);
+    let query = CapSlot(2);
 
     // note: ipc messages only fit 40 bytes, every string
     // sent here has to fit in it, newline included.
@@ -48,14 +49,14 @@ fn main() -> ! {
         if text.is_empty() {
             continue;
         }
-        if !execute(&console, &initfs, text) {
+        if !execute(&console, &initfs, &query, text) {
             sys::exit(8); // console lost
         }
     }
 }
 
 /// only false if the console endpoint broke
-fn execute(console: &Console, initfs: &CapSlot, line: &[u8]) -> bool {
+fn execute(console: &Console, initfs: &CapSlot, query: &CapSlot, line: &[u8]) -> bool {
     let (cmd, rest) = split_cmd(line);
     match cmd {
         b"help" => help(console),
@@ -67,6 +68,12 @@ fn execute(console: &Console, initfs: &CapSlot, line: &[u8]) -> bool {
         }
         b"hello" => exec_req(console, initfs, b"hello"),
         b"exec" => exec_req(console, initfs, rest),
+        b"slot" => call_print(console, query, b"slot"),
+        b"get" => {
+            let mut req: alloc::vec::Vec<u8> = b"get ".to_vec();
+            req.extend_from_slice(rest);
+            call_print(console, query, &req)
+        }
         b"uptime" => {
             let mut out: alloc::vec::Vec<u8> = b"up ".to_vec();
             push_num(&mut out, redoubt_userlib::ticks() / 100);
@@ -103,6 +110,8 @@ fn help(console: &Console) -> bool {
         &b"commands:"[..],
         b"  echo <text>      print text",
         b"  exec <name>      run store program",
+        b"  slot             active system slot",
+        b"  get <key>        read configuration",
         b"  uptime, stats, reboot",
     ] {
         let mut m = alloc::vec![SOH];
@@ -113,6 +122,17 @@ fn help(console: &Console) -> bool {
         }
     }
     true
+}
+
+fn call_print(console: &Console, ep: &CapSlot, req: &[u8]) -> bool {
+    match ep.call(msg::pack(req)) {
+        Ok(reply) => {
+            let mut out = msg::unpack(&reply);
+            out.push(b'\n');
+            console.print(&out)
+        }
+        Err(e) => err_print(console, b"request failed", e),
+    }
 }
 
 fn err_print(console: &Console, what: &[u8], e: u64) -> bool {

@@ -17,7 +17,6 @@ const KSTACK_GUARD_PAGES: u64 = 1;
 /// where things go in user memory
 pub const USER_STACK_TOP: u64 = 0x0000_7f00_0000;
 pub const USER_STACK_BYTES: u64 = 64 * 1024;
-
 /// kernel stacks share one higher half region.
 const KSTACK_REGION_BASE: u64 = 0xFFFF_C000_0000_0000;
 const KSTACK_SLOT_BYTES: u64 = (KSTACK_PAGES + KSTACK_GUARD_PAGES) * 4096;

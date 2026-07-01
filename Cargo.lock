@@ -296,6 +296,7 @@ dependencies = [
  "redoubt-fault-test",
  "redoubt-hello",
  "redoubt-shell",
+ "redoubt-storaged",
  "redoubt-userlib",
 ]
 
