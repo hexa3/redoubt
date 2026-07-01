@@ -145,7 +145,15 @@ pub fn superblock_mac(key: &[u8; 32], sb: &[u8]) -> [u8; 32] {
 pub fn superblock_valid(key: &[u8; 32], sb: &[u8]) -> bool {
     let expect = superblock_mac(key, sb);
     let got = &sb[SB_MAC_OFF..SB_MAC_OFF + 32];
-    expect[..] == got[..]
+    constant_time_eq(&expect, got)
+}
+
+pub fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+    let mut acc = 0u8;
+    for i in 0..a.len() {
+        acc |= a[i] ^ b[i];
+    }
+    acc == 0
 }
 
 pub const CFG_TEXT_MAX: usize = 400;

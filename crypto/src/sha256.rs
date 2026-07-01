@@ -12,7 +12,6 @@ const K: [u32; 64] = [
 ];
 
 pub const DIGEST_LEN: usize = 32;
-
 const BLOCK: usize = 64;
 
 pub struct Sha256 {

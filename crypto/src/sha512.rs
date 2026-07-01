@@ -84,7 +84,6 @@ const K: [u64; 80] = [
 ];
 
 pub const DIGEST_LEN: usize = 64;
-
 const BLOCK: usize = 128;
 
 pub struct Sha512 {
