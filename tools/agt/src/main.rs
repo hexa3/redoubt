@@ -13,7 +13,7 @@ use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
 use redoubt_crypto::layout;
-use redoubt_crypto::ed25519;
+use redoubt_crypto::{ed25519, sha256};
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
@@ -297,5 +297,24 @@ fn cmd_inspect(args: &[String]) -> Result<(), String> {
             .unwrap_or("none"),
         layout::superblock_valid(&vol_key, &sec),
     );
+
+    let mut hdr = [0u8; layout::SECTOR];
+    for slot in [layout::SlotId::A, layout::SlotId::B] {
+        vol.read_lba(slot.hdr_lba(), 1, &mut hdr)?;
+        match layout::parse_slot_header(&hdr) {
+            None => println!("slot {}: EMPTY", if slot.num() == 1 { "A" } else { "B" }),
+            Some(hd) => {
+                println!(
+                    "slot {}: state={} gen={} len={} sha={}…",
+                    if slot.num() == 1 { "A" } else { "B" },
+                    hd.state,
+                    hd.generation,
+                    hd.payload_len,
+                    hex_encode(&hd.payload_sha[..6])
+                );
+            }
+        }
+    }
+
     Ok(())
 }
