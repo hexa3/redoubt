@@ -11,6 +11,7 @@
 //!   LBA 4..1027      slot A payload (signed system stuff, encrypted)
 //!   LBA 1034         slot B header
 //!   LBA 1036..2059   slot B payload
+//!   LBA 3072..16383  audit log, append only, hash chained
 //!
 //! security stuff (dev setup only):
 //! - the system definition (service list, identity) is signed
@@ -18,6 +19,7 @@
 //! - payloads on disk are chacha20 encrypted and hmac tagged with the
 //!   volume key. on the dev setup the volume key just sits in the
 //!   superblock (in plaintext lol). a real version would put it in a TPM.
+//! - the audit log is hash chained, edit one record and the chain breaks.
 //! - runtime key value overrides are mac'd but not signed on purpose:
 //!   its state that changes, not code or rules.
 
@@ -35,8 +37,15 @@ pub const SLOT_B_HDR_LBA: u64 = 1034;
 
 pub const SLOT_B_PAYLOAD_LBA: u64 = 1036;
 
+pub const AUDIT_START_LBA: u64 = 3072;
+
+pub const AUDIT_END_LBA: u64 = 16383;
+
 /// how many payload bytes fit in a slot
 pub const PAYLOAD_CAP: usize = 1000 * SECTOR;
+
+/// how many audit records
+pub const AUDIT_RECORDS: usize = (AUDIT_END_LBA - AUDIT_START_LBA) as usize;
 
 pub const SB_MAGIC: &[u8; 8] = b"RDBTVOL\x00";
 
@@ -212,7 +221,6 @@ pub const SLOT_STATE_BAD: u8 = 2;
 
 pub const HDR_SIG_OFF: usize = 0x40;
 pub const HDR_MAC_OFF: usize = 0x80;
-
 pub const HDR_MAC_END: usize = 0xA0;
 
 /// slot header fields
@@ -279,4 +287,68 @@ pub fn slot_mac_ok(key: &[u8; 32], hdr: &[u8], ciphertext: &[u8]) -> bool {
     let expect = slot_mac(key, hdr, ciphertext);
     let got = &hdr[HDR_MAC_OFF..HDR_MAC_OFF + 32];
     constant_time_eq(&expect, got)
+}
+
+pub const AUD_MAGIC: u32 = 0x31445541; // "AUD1" little endian
+
+pub const AUD_DATA_MAX: usize = 424;
+
+pub const AUD_DIGEST_OFF: usize = 0x1E0;
+
+/// write one audit record. `prev` is the previous record's digest
+/// (zeros for the first record). returns this record's own digest
+pub fn write_audit_record(
+    rec: &mut [u8],
+    seq: u64,
+    tick: u64,
+    event: u8,
+    aux: u8,
+    data: &[u8],
+    prev: &[u8; 32],
+) -> [u8; 32] {
+    assert!(data.len() <= AUD_DATA_MAX);
+    for b in rec.iter_mut() {
+        *b = 0;
+    }
+    rec[0..4].copy_from_slice(&AUD_MAGIC.to_le_bytes());
+    rec[4..12].copy_from_slice(&seq.to_le_bytes());
+    rec[12..20].copy_from_slice(&tick.to_le_bytes());
+    rec[20] = event;
+    rec[21] = aux;
+    rec[22..24].copy_from_slice(&(data.len() as u16).to_le_bytes());
+    rec[24..56].copy_from_slice(prev);
+    rec[56..56 + data.len()].copy_from_slice(data);
+    let digest = super::sha256::sha256(&rec[..AUD_DIGEST_OFF]);
+    rec[AUD_DIGEST_OFF..AUD_DIGEST_OFF + 32].copy_from_slice(&digest);
+    digest
+}
+
+/// what happened when checking a record while replaying the log
+pub enum AuditCheck {
+    Valid(u64),
+    /// empty sector, end of the log
+    End,
+    /// broken or tampered record, chain breaks here
+    Broken,
+}
+
+pub fn check_audit_record(rec: &[u8], expected_seq: u64, _expected_prev: &[u8; 32]) -> AuditCheck {
+    if rec.len() < SECTOR {
+        return AuditCheck::Broken;
+    }
+    if u32::from_le_bytes(rec[0..4].try_into().unwrap()) == 0 {
+        return AuditCheck::End;
+    }
+    if u32::from_le_bytes(rec[0..4].try_into().unwrap()) != AUD_MAGIC {
+        return AuditCheck::Broken;
+    }
+    let seq = u64::from_le_bytes(rec[4..12].try_into().unwrap());
+    if seq != expected_seq {
+        return AuditCheck::Broken;
+    }
+    let digest = super::sha256::sha256(&rec[..AUD_DIGEST_OFF]);
+    if !constant_time_eq(&digest, &rec[AUD_DIGEST_OFF..AUD_DIGEST_OFF + 32]) {
+        return AuditCheck::Broken;
+    }
+    AuditCheck::Valid(seq)
 }

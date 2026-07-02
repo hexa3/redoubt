@@ -1,4 +1,8 @@
-//! runtime for user programs
+//! small runtime for redoubt user programs.
+//!
+//! has `_start` (the kernel's made up trap frame lands here),
+//! syscall wrappers (int 0x80), a bump allocator, ipc message
+//! helpers, and a panic handler.
 
 #![no_std]
 
@@ -127,9 +131,7 @@ pub struct CapSlot(pub u64);
 
 /// rights bits, have to match kernel/src/caps.rs
 pub const R_READ: u64 = 1 << 0;
-
 pub const R_WRITE: u64 = 1 << 1;
-
 pub const R_GRANT: u64 = 1 << 2;
 
 /// ipc message encoding: 5 message words carry up to 40 bytes little endian,
@@ -338,6 +340,8 @@ pub fn input_read(buf: &mut [u8]) -> Result<usize, u64> {
     }
 }
 
+// ------------------------------------------------- new lifecycle wrappers
+
 /// keyboard check that doesn't wait, for servers. Ok(n) with n >= 0
 /// bytes copied, Err(E_WOULD_BLOCK) means the queue was empty
 pub fn input_try_read(buf: &mut [u8]) -> Result<usize, u64> {
@@ -532,10 +536,11 @@ pub extern "C" fn _start() -> ! {
     unsafe { main() }
 }
 
+// ------------------------------------------------------------- allocator
+
 /// 1 MiB bump arena per process. its in .bss (MaybeUninit keeps it
 /// out of the file), the kernel zeroes every page it maps.
 const HEAP_SIZE: usize = 1024 * 1024;
-
 struct BumpAlloc {
     head: core::sync::atomic::AtomicUsize,
 }
