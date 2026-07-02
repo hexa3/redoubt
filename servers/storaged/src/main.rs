@@ -364,7 +364,10 @@ fn validate_and_load(
             return None;
         }
         h.update(&buf[..take]);
-        redoubt_crypto::chacha20::xor_stream(key, 0, &nonce, &mut buf[..take]);
+        // `done` is always a multiple of 512 (and of chacha20's 64 byte block).
+        // keep going in the keystream instead of starting at zero again for every
+        // disk transfer.
+        redoubt_crypto::chacha20::xor_stream(key, (done / 64) as u32, &nonce, &mut buf[..take]);
         lba += sectors as u64;
         done += take;
     }
