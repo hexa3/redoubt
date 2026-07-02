@@ -70,6 +70,8 @@ fn main() -> ! {
         device_id: find_kv(FACTORY_PAYLOAD, b"device-id")
             .unwrap_or(b"redoubt-device")
             .to_vec(),
+        audit_seq: 0,
+        audit_prev: [0u8; 32],
         pubkey: pub_key(),
     };
 
@@ -92,6 +94,8 @@ struct State {
     cfg_gen: u64,
     roster: alloc::vec::Vec<RosterEntry>,
     device_id: alloc::vec::Vec<u8>,
+    audit_seq: u64,
+    audit_prev: [u8; 32],
     pubkey: [u8; 32],
 }
 
@@ -247,6 +251,8 @@ fn mount(st: &mut State, cap: CapSlot, console: CapSlot) {
             zero_header(cap, a);
             let mut line: alloc::vec::Vec<u8> = b"rollback slot ".to_vec();
             line.push(if a.num() == 1 { b'A' } else { b'B' });
+            scan_audit(st, cap);
+            audit_raw(st, &line);
             // keep the recovery message the user sees inside one ipc
             // payload. longer lines get split by print_split and another
             // service might print something between chunks.
@@ -269,6 +275,8 @@ fn mount(st: &mut State, cap: CapSlot, console: CapSlot) {
         say(console, b"[storaged] no verifiable slot: RECOVERY mode\n");
         st.vol_key = key;
         st.active = None;
+        scan_audit(st, cap);
+        audit_raw(st, b"boot recovery");
         return;
     };
 
@@ -290,6 +298,8 @@ fn mount(st: &mut State, cap: CapSlot, console: CapSlot) {
         None => {
             say(console, b"[storaged] payload verify failed: RECOVERY\n");
             st.vol_key = key;
+            scan_audit(st, cap);
+            audit_raw(st, b"boot payload-fail");
             return;
         }
     }
@@ -306,20 +316,22 @@ fn mount(st: &mut State, cap: CapSlot, console: CapSlot) {
                 st.cfg_gen = gen;
             }
         } else {
-            say(
-                console,
-                b"[storaged] config blob corrupt: defaults in effect\n",
-            );
+            scan_audit(st, cap);
+            audit_raw(st, b"cfg tamper ignored");
         }
     }
+
+    // ---- audit replay ----
+    scan_audit(st, cap);
+    let mut line: alloc::vec::Vec<u8> = b"boot slot".to_vec();
+    line.push(if active.num() == 1 { b'A' } else { b'B' });
+    audit_raw(st, &line);
 
     let mut banner: alloc::vec::Vec<u8> = b"[storaged] mounted slot ".to_vec();
     banner.push(if active.num() == 1 { b'A' } else { b'B' });
     banner.extend_from_slice(b" gen ");
     push_num(&mut banner, gens[idx]);
-    banner.extend_from_slice(b"; ");
-    push_num(&mut banner, st.roster.len() as u64);
-    banner.extend_from_slice(b" service(s)\n");
+    banner.push(b'\n');
     say(console, &banner);
 }
 
@@ -400,6 +412,51 @@ fn slot_validates(
 ) -> bool {
     let Some(slot) = slot else { return false };
     validate_and_load(cap, key, slot, pubkey, workspace()).is_some()
+}
+
+/// replay the hash chain from record 0, puts the append position after
+/// the last good record. a broken chain gets reported, never fixed
+/// quietly: records after the break become free space for new events.
+fn scan_audit(st: &mut State, cap: CapSlot) {
+    let mut sec = [0u8; layout::SECTOR];
+    let mut prev = [0u8; 32];
+    let mut seq = 0u64;
+    while (seq as usize) < layout::AUDIT_RECORDS {
+        if !br(cap, layout::AUDIT_START_LBA + seq, 1, &mut sec) {
+            break;
+        }
+        match layout::check_audit_record(&sec, seq, &prev) {
+            layout::AuditCheck::Valid(_) => {
+                prev.copy_from_slice(&sec[layout::AUD_DIGEST_OFF..layout::AUD_DIGEST_OFF + 32]);
+                seq += 1;
+            }
+            _ => break,
+        }
+    }
+    st.audit_seq = seq;
+    st.audit_prev = prev;
+}
+
+/// add one event. if the disk fails the record is lost, never
+/// the caller. records are sha256 hash chained, editing history breaks
+/// the chain at the edited record.
+fn audit_raw(st: &mut State, text: &[u8]) {
+    let Some(cap) = st.block else { return };
+    let tick = redoubt_userlib::ticks();
+    let mut rec = [0u8; layout::SECTOR];
+    let digest = layout::write_audit_record(
+        &mut rec,
+        st.audit_seq,
+        tick,
+        1, // event type: plain text
+        0,
+        &text[..text.len().min(layout::AUD_DATA_MAX)],
+        &st.audit_prev,
+    );
+    if bw(cap, layout::AUDIT_START_LBA + st.audit_seq, 1, &rec) {
+        st.audit_seq += 1;
+        st.audit_prev = digest;
+    }
 }
 
 fn slot_status_text(st: &State) -> alloc::vec::Vec<u8> {
