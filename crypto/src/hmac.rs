@@ -1,4 +1,5 @@
-//! hmac-sha256 (rfc 2104). used for the superblock/slot checks.
+//! hmac-sha256 (rfc 2104). used for the superblock/slot checks and
+//! the audit record macs
 
 use crate::sha256::{Sha256, DIGEST_LEN};
 
