@@ -127,7 +127,9 @@ pub struct CapSlot(pub u64);
 
 /// rights bits, have to match kernel/src/caps.rs
 pub const R_READ: u64 = 1 << 0;
+
 pub const R_WRITE: u64 = 1 << 1;
+
 pub const R_GRANT: u64 = 1 << 2;
 
 /// ipc message encoding: 5 message words carry up to 40 bytes little endian,
@@ -530,11 +532,10 @@ pub extern "C" fn _start() -> ! {
     unsafe { main() }
 }
 
-// ------------------------------------------------------------- allocator
-
 /// 1 MiB bump arena per process. its in .bss (MaybeUninit keeps it
 /// out of the file), the kernel zeroes every page it maps.
 const HEAP_SIZE: usize = 1024 * 1024;
+
 struct BumpAlloc {
     head: core::sync::atomic::AtomicUsize,
 }
