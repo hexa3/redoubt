@@ -36,6 +36,7 @@ fn main() {
             "fault-test",
             "CARGO_BIN_FILE_REDOUBT_FAULT_TEST_redoubt-fault-test",
         ),
+        ("heart", "CARGO_BIN_FILE_REDOUBT_HEART_redoubt-heart"),
         ("shell", "CARGO_BIN_FILE_REDOUBT_SHELL_redoubt-shell"),
         (
             "storaged",

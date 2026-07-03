@@ -18,6 +18,7 @@ static PUB_HEX: &str = env!("REDOUBT_STORE_PUB");
 static HELLO_ELF: &[u8] = include_bytes!(env!("REDOUBT_ELF_HELLO"));
 static FAULT_TEST_ELF: &[u8] = include_bytes!(env!("REDOUBT_ELF_FAULT_TEST"));
 static SHELL_ELF: &[u8] = include_bytes!(env!("REDOUBT_ELF_SHELL"));
+static HEART_ELF: &[u8] = include_bytes!(env!("REDOUBT_ELF_HEART"));
 static STORAGED_ELF: &[u8] = include_bytes!(env!("REDOUBT_ELF_STORAGED"));
 
 /// the kernel puts the whole disk block cap at our slot 6 if there's a volume
@@ -28,10 +29,11 @@ fn block_present() -> bool {
         .is_ok()
 }
 
-fn store() -> [(&'static [u8], &'static [u8]); 4] {
+fn store() -> [(&'static [u8], &'static [u8]); 5] {
     [
         (b"hello", HELLO_ELF),
         (b"fault-test", FAULT_TEST_ELF),
+        (b"heart", HEART_ELF),
         (b"shell", SHELL_ELF),
         (b"storaged", STORAGED_ELF),
     ]
