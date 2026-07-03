@@ -279,10 +279,13 @@ fn write_slot(
     vol.write_lba(slot.payload_lba(), &region)
 }
 
+// ---------------------------------------------------------------- inspect
+
 fn cmd_inspect(args: &[String]) -> Result<(), String> {
     let image = arg_of(args, "--image").ok_or("inspect needs --image")?;
     let mut vol = Volume::open(Path::new(&image))?;
     let mut sec = [0u8; layout::SECTOR];
+    let mut hdr = [0u8; layout::SECTOR];
 
     vol.read_lba(0, 1, &mut sec)?;
     if &sec[0..8] != layout::SB_MAGIC {
@@ -303,7 +306,6 @@ fn cmd_inspect(args: &[String]) -> Result<(), String> {
         layout::superblock_valid(&vol_key, &sec),
     );
 
-    let mut hdr = [0u8; layout::SECTOR];
     for slot in [layout::SlotId::A, layout::SlotId::B] {
         vol.read_lba(slot.hdr_lba(), 1, &mut hdr)?;
         match layout::parse_slot_header(&hdr) {
@@ -321,5 +323,22 @@ fn cmd_inspect(args: &[String]) -> Result<(), String> {
         }
     }
 
+    // audit tail: walk the hash chain from record 0
+    let mut prev = [0u8; 32];
+    let mut seq = 0u64;
+    loop {
+        if seq as usize >= layout::AUDIT_RECORDS {
+            break;
+        }
+        vol.read_lba(layout::AUDIT_START_LBA + seq, 1, &mut sec)?;
+        match layout::check_audit_record(&sec, seq, &prev) {
+            layout::AuditCheck::Valid(_) => {
+                prev.copy_from_slice(&sec[layout::AUD_DIGEST_OFF..layout::AUD_DIGEST_OFF + 32]);
+                seq += 1;
+            }
+            _ => break,
+        }
+    }
+    println!("audit: {seq} valid records");
     Ok(())
 }
