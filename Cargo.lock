@@ -282,6 +282,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "redoubt-heart"
+version = "0.1.0"
+dependencies = [
+ "redoubt-crypto",
+ "redoubt-userlib",
+]
+
+[[package]]
 name = "redoubt-hello"
 version = "0.1.0"
 dependencies = [
@@ -294,6 +302,7 @@ version = "0.1.0"
 dependencies = [
  "redoubt-crypto",
  "redoubt-fault-test",
+ "redoubt-heart",
  "redoubt-hello",
  "redoubt-shell",
  "redoubt-storaged",
