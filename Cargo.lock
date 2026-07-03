@@ -306,6 +306,7 @@ dependencies = [
  "redoubt-hello",
  "redoubt-shell",
  "redoubt-storaged",
+ "redoubt-supd",
  "redoubt-userlib",
 ]
 
@@ -331,6 +332,14 @@ dependencies = [
 
 [[package]]
 name = "redoubt-storaged"
+version = "0.1.0"
+dependencies = [
+ "redoubt-crypto",
+ "redoubt-userlib",
+]
+
+[[package]]
+name = "redoubt-supd"
 version = "0.1.0"
 dependencies = [
  "redoubt-crypto",

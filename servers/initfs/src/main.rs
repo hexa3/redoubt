@@ -7,9 +7,23 @@ use redoubt_crypto::{ed25519, sha256};
 use redoubt_userlib::msg;
 use redoubt_userlib::{sys, CapSlot};
 
-// initfs: first userspace program, starts everything else
-// the programs inside are listed in a manifest that gets signed at build
-// time, we check the signature before running anything.
+// redoubt-initfs: the first program, program store, exec + fetch.
+//
+// the built in program store has an ed25519 signed manifest that gets checked
+// against a baked in public key before anything runs. both ways to start
+// something (exec from the shell, fetch for supd) check the digest of the
+// exact bytes they hand out again, if it doesn't match it doesn't start.
+//
+// at boot it checks the store manifest signature (and stops if it doesnt
+// match), does a cap sanity check (giving away a cap without grant has to
+// fail), spawns storaged and supd with only weaker caps, then the shell.
+// after that it serves forever: exec runs a program till it exits and
+// replies with the status, fetch sends a program in chunks to supd.
+//
+// caps the kernel gives us:
+//   slot0 console(w|g), slot1 fs(r|w|g), slot2 config(w|g),
+//   slot3 sup(w|g), slot4 query(r|w|g), slot5 stdin(w|g),
+//   slot6 block(r|w|g if there's a volume disk)
 
 static MANIFEST: &[u8] = include_bytes!(env!("REDOUBT_STORE_MANIFEST"));
 static SIG: &[u8] = include_bytes!(env!("REDOUBT_STORE_SIG"));
@@ -20,6 +34,7 @@ static FAULT_TEST_ELF: &[u8] = include_bytes!(env!("REDOUBT_ELF_FAULT_TEST"));
 static SHELL_ELF: &[u8] = include_bytes!(env!("REDOUBT_ELF_SHELL"));
 static HEART_ELF: &[u8] = include_bytes!(env!("REDOUBT_ELF_HEART"));
 static STORAGED_ELF: &[u8] = include_bytes!(env!("REDOUBT_ELF_STORAGED"));
+static SUPD_ELF: &[u8] = include_bytes!(env!("REDOUBT_ELF_SUPD"));
 
 /// the kernel puts the whole disk block cap at our slot 6 if theres a volume
 /// disk exists. check cheaply with a narrowed derive.
@@ -29,13 +44,14 @@ fn block_present() -> bool {
         .is_ok()
 }
 
-fn store() -> [(&'static [u8], &'static [u8]); 5] {
+fn store() -> [(&'static [u8], &'static [u8]); 6] {
     [
         (b"hello", HELLO_ELF),
         (b"fault-test", FAULT_TEST_ELF),
         (b"heart", HEART_ELF),
         (b"shell", SHELL_ELF),
         (b"storaged", STORAGED_ELF),
+        (b"supd", SUPD_ELF),
     ]
 }
 
@@ -154,6 +170,7 @@ fn main() -> ! {
 
     let console = CapSlot(0);
 
+    // cap sanity check
     // giving away a cap without the grant right has to fail
     let w_only = match console.derive(redoubt_userlib::R_WRITE) {
         Ok(slot) => slot,
@@ -202,6 +219,27 @@ fn main() -> ! {
         }
     };
     say(b"initfs: storaged launched\n");
+
+    // supd gets its own console grant (to pass down), fs access for fetch,
+    // read/write into storage, and the sup endpoint to look after.
+    let _supd = match redoubt_userlib::spawn(
+        SUPD_ELF,
+        &[
+            (console, redoubt_userlib::R_WRITE | redoubt_userlib::R_GRANT),
+            (fs, redoubt_userlib::R_WRITE),
+            (info, redoubt_userlib::R_WRITE | redoubt_userlib::R_GRANT),
+            (cfg, redoubt_userlib::R_WRITE),
+            (sup, redoubt_userlib::R_READ | redoubt_userlib::R_WRITE),
+        ],
+    ) {
+        Ok(t) => t,
+        Err(e) => {
+            say_num(b"initfs: SUPD SPAWN FAILED errno ", e, b"\n");
+            sys::exit(5);
+        }
+    };
+    say(b"initfs: supervisor launched\n");
+
 
     match redoubt_userlib::spawn(
         SHELL_ELF,
