@@ -1063,7 +1063,7 @@ fn sys_kill(frame_ptr: *mut TrapFrame, tid: usize, victim: u64) -> *mut TrapFram
         f.rax = E_CAP_DENIED;
         return frame_ptr;
     }
-    // 0x200 means it got killed (fault exits are 0x100 + vector). runs
+    // 0x200 means supd stopped it (fault exits are 0x100 + vector). runs
     // the victim's exit right here on the killer's stack, the victim isn't
     // running. freeing the dead task's stack waits for the next trap like
     // normal.

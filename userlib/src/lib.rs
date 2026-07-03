@@ -454,7 +454,7 @@ pub fn sleep(ticks: u64) -> Result<(), u64> {
     }
 }
 
-/// kill a child process
+/// kill a child process (supd uses it)
 pub fn kill(tid: u64) -> Result<(), u64> {
     let r = unsafe { sys::raw_full(sys::SYS_KILL, tid, 0, 0, 0, 0, 0) };
     if r.rax == 0 {

@@ -19,3 +19,4 @@ redoubt-shell = { path = "../shell", artifact = "bin", target = "x86_64-unknown-
 redoubt-fault-test = { path = "../fault-test", artifact = "bin", target = "x86_64-unknown-none" }
 redoubt-heart = { path = "../heart", artifact = "bin", target = "x86_64-unknown-none" }
 redoubt-storaged = { path = "../storaged", artifact = "bin", target = "x86_64-unknown-none" }
+redoubt-supd = { path = "../supd", artifact = "bin", target = "x86_64-unknown-none" }

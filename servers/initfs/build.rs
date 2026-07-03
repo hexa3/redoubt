@@ -42,6 +42,7 @@ fn main() {
             "storaged",
             "CARGO_BIN_FILE_REDOUBT_STORAGED_redoubt-storaged",
         ),
+        ("supd", "CARGO_BIN_FILE_REDOUBT_SUPD_redoubt-supd"),
     ] {
         match std::env::var_os(var) {
             Some(p) => programs.push((name.to_string(), PathBuf::from(p))),
