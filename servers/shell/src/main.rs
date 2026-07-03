@@ -74,6 +74,7 @@ fn execute(console: &Console, initfs: &CapSlot, query: &CapSlot, line: &[u8]) ->
             req.extend_from_slice(rest);
             call_print(console, query, &req)
         }
+        b"audit" => audit_cmd(console, query),
         b"uptime" => {
             let mut out: alloc::vec::Vec<u8> = b"up ".to_vec();
             push_num(&mut out, redoubt_userlib::ticks() / 100);
@@ -112,6 +113,7 @@ fn help(console: &Console) -> bool {
         b"  exec <name>      run store program",
         b"  slot             active system slot",
         b"  get <key>        read configuration",
+        b"  audit [count]    recent audit records",
         b"  uptime, stats, reboot",
     ] {
         let mut m = alloc::vec![SOH];
@@ -143,6 +145,33 @@ fn err_print(console: &Console, what: &[u8], e: u64) -> bool {
     push_num(&mut out, e);
     out.extend_from_slice(b")\n");
     console.print(&out)
+}
+
+/// `audit [n]`: newest n (max 8) records, oldest first
+fn audit_cmd(console: &Console, query: &CapSlot) -> bool {
+    let total = match query.call(msg::pack(b"auditcount")) {
+        Ok(w) => core::str::from_utf8(&msg::unpack(&w))
+            .ok()
+            .and_then(|s| s.trim().parse::<u64>().ok())
+            .unwrap_or(0),
+        Err(e) => return err_print(console, b"audit failed", e),
+    };
+    let show = total.min(8);
+    for i in (total - show)..total {
+        let mut req: alloc::vec::Vec<u8> = b"audit ".to_vec();
+        push_num(&mut req, i);
+        match query.call(msg::pack(&req)) {
+            Ok(w) => {
+                let mut out = msg::unpack(&w);
+                out.push(b'\n');
+                if !console.print(&out) {
+                    return false;
+                }
+            }
+            Err(e) => return err_print(console, b"audit failed", e),
+        }
+    }
+    true
 }
 
 fn exec_req(console: &Console, initfs: &CapSlot, name: &[u8]) -> bool {
