@@ -207,6 +207,8 @@ fn strip_prefix<'a>(s: &'a [u8], p: &[u8]) -> Option<&'a [u8]> {
     }
 }
 
+// --------------------------------------------------------- block helpers
+
 fn br(cap: CapSlot, lba: u64, sectors: u16, buf: &mut [u8]) -> bool {
     redoubt_userlib::block_read(cap, lba, sectors, buf).is_ok()
 }
@@ -442,6 +444,9 @@ fn scan_audit(st: &mut State, cap: CapSlot) {
 /// the chain at the edited record.
 fn audit_raw(st: &mut State, text: &[u8]) {
     let Some(cap) = st.block else { return };
+    if st.audit_seq as usize >= layout::AUDIT_RECORDS {
+        return; // log full: stop adding instead of wrapping around and overwriting
+    }
     let tick = redoubt_userlib::ticks();
     let mut rec = [0u8; layout::SECTOR];
     let digest = layout::write_audit_record(
