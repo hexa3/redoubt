@@ -138,6 +138,8 @@ fn trim(mut s: &[u8]) -> &[u8] {
     s
 }
 
+/// get program bytes from initfs's checked store. initfs refuses any program that's
+/// not in its manifest that got checked at boot.
 fn fetch_program(fs: CapSlot, name: &[u8]) -> Result<alloc::vec::Vec<u8>, u64> {
     let mut req: alloc::vec::Vec<u8> = b"fetch ".to_vec();
     req.extend_from_slice(name);
@@ -163,7 +165,7 @@ fn fetch_program(fs: CapSlot, name: &[u8]) -> Result<alloc::vec::Vec<u8>, u64> {
         push_num(&mut creq, buf.len() as u64);
         let words = fs.call(msg::pack(&creq))?;
         let want = len - buf.len();
-        let take = want.min(40);
+        let take = want.min(38);
         let mut tmp = [0u8; 40];
         redoubt_userlib::raw::unpack_all(&words, &mut tmp);
         buf.extend_from_slice(&tmp[..take]);
