@@ -492,6 +492,10 @@ fn serve(
 }
 
 fn handle_query(st: &mut State, console: CapSlot, req: &[u8]) -> alloc::vec::Vec<u8> {
+    if let Some(rest) = strip_prefix(req, b"log ") {
+        audit_raw(st, trim(rest));
+        return b"ok".to_vec();
+    }
     if req == b"slot" {
         return slot_status_text(st);
     }
@@ -529,9 +533,44 @@ fn handle_query(st: &mut State, console: CapSlot, req: &[u8]) -> alloc::vec::Vec
             }
             None => b"err: range".to_vec(),
         }
+    } else if req == b"auditcount" {
+        let mut v = alloc::vec::Vec::new();
+        push_num(&mut v, st.audit_seq);
+        v
+    } else if let Some(rest) = strip_prefix(req, b"audit ") {
+        let want: u64 = core::str::from_utf8(trim(rest))
+            .ok()
+            .and_then(|s| s.parse().ok())
+            .unwrap_or(u64::MAX);
+        read_audit_record(st, want)
     } else {
         let _ = console;
         b"err: query?".to_vec()
     }
+}
+
+/// read one audit record by its number
+fn read_audit_record(st: &State, seq: u64) -> alloc::vec::Vec<u8> {
+    let Some(cap) = st.block else {
+        return b"err: novol".to_vec();
+    };
+    if seq >= st.audit_seq {
+        return b"err: range".to_vec();
+    }
+    let mut sec = [0u8; layout::SECTOR];
+    if !br(cap, layout::AUDIT_START_LBA + seq, 1, &mut sec) {
+        return b"err: io".to_vec();
+    }
+    let rec_seq = u64::from_le_bytes(sec[4..12].try_into().unwrap_or([0; 8]));
+    let tick = u64::from_le_bytes(sec[12..20].try_into().unwrap_or([0; 8]));
+    let dlen = u16::from_le_bytes(sec[22..24].try_into().unwrap_or([0; 2])) as usize;
+    let data = &sec[56..56 + dlen.min(layout::AUD_DATA_MAX)];
+    let mut v: alloc::vec::Vec<u8> = alloc::vec::Vec::new();
+    push_num(&mut v, rec_seq);
+    v.push(b' ');
+    push_num(&mut v, tick);
+    v.push(b' ');
+    v.extend_from_slice(data);
+    v
 }
 
