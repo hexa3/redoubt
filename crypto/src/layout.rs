@@ -119,9 +119,7 @@ pub fn seal_nonce(gen: u64) -> [u8; 12] {
 // ------------------------------------------------------------ superblock
 
 pub const SB_KEY_OFF: usize = 0x28;
-
 pub const SB_MAC_OFF: usize = 0x48;
-
 pub const SB_TAG_LEN: usize = 32;
 
 /// read the fixed fields of a superblock sector. returns
@@ -332,7 +330,7 @@ pub enum AuditCheck {
     Broken,
 }
 
-pub fn check_audit_record(rec: &[u8], expected_seq: u64, _expected_prev: &[u8; 32]) -> AuditCheck {
+pub fn check_audit_record(rec: &[u8], expected_seq: u64, expected_prev: &[u8; 32]) -> AuditCheck {
     if rec.len() < SECTOR {
         return AuditCheck::Broken;
     }
@@ -344,6 +342,9 @@ pub fn check_audit_record(rec: &[u8], expected_seq: u64, _expected_prev: &[u8; 3
     }
     let seq = u64::from_le_bytes(rec[4..12].try_into().unwrap());
     if seq != expected_seq {
+        return AuditCheck::Broken;
+    }
+    if !constant_time_eq(&rec[24..56], expected_prev) {
         return AuditCheck::Broken;
     }
     let digest = super::sha256::sha256(&rec[..AUD_DIGEST_OFF]);
