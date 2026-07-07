@@ -6,14 +6,14 @@ extern crate alloc;
 use redoubt_userlib::msg;
 use redoubt_userlib::{sys, CapSlot};
 
-// supd: starts the services listed in the signed roster (from storaged)
-// and keeps track of them.
+// redoubt-supd: the supervisor.
 //
 // caps from initfs: slot 0 console, slot 1 initfs (fetch), slot 2 query,
 // slot 3 config, slot 4 sup endpoint (served here)
 
 const MAX_SERVICES: usize = 6;
 const BASE_BACKOFF_TICKS: u64 = 20;
+const MAX_BACKOFF_TICKS: u64 = 1600;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum SvcState {
@@ -250,12 +250,13 @@ fn supervise(
                 }
             }
             if let Some(i) = idx {
-                let backoff = BASE_BACKOFF_TICKS << services[i].failures;
-                if services[i].restart {
+                let backoff = BASE_BACKOFF_TICKS << (services[i].failures.min(7) as u64);
+                let backoff = backoff.min(MAX_BACKOFF_TICKS);
+                if services[i].restart && services[i].failures <= 5 {
                     let at = redoubt_userlib::ticks() + backoff;
                     services[i].state = SvcState::Waiting(at);
                 } else {
-                    services[i].state = SvcState::Stopped;
+                    services[i].state = SvcState::Failed;
                 }
                 line.extend_from_slice(b"svc-exit ");
                 line.extend_from_slice(services[i].name.as_bytes());
@@ -412,4 +413,3 @@ fn drain_one(
         let _ = query;
     }
 }
-
