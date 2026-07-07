@@ -204,7 +204,9 @@ fn spawn_service(
         Ok(tid) => {
             services[idx].state = SvcState::Running(tid);
             services[idx].failures = 0;
-            let _ = query;
+            let mut line: alloc::vec::Vec<u8> = b"svc-start ".to_vec();
+            line.extend_from_slice(&name);
+            audit(query, &line, b"");
             true
         }
         Err(_) => {
@@ -212,6 +214,14 @@ fn spawn_service(
             false
         }
     }
+}
+
+fn audit(query: CapSlot, head: &[u8], tail: &[u8]) {
+    let mut req: alloc::vec::Vec<u8> = b"log ".to_vec();
+    req.extend_from_slice(head);
+    req.extend_from_slice(tail);
+    req.truncate(38); // ipc message size
+    let _ = query.call(msg::pack(&req));
 }
 
 /// the supd loop: reap exited children with backoff, restart what
@@ -247,9 +257,11 @@ fn supervise(
                 } else {
                     services[i].state = SvcState::Stopped;
                 }
-                let _ = (&mut line, code);
-            } else {
-                let _ = tid;
+                line.extend_from_slice(b"svc-exit ");
+                line.extend_from_slice(services[i].name.as_bytes());
+                line.extend_from_slice(b" code ");
+                push_num(&mut line, code);
+                audit(query, &line, b"");
             }
         }
 
