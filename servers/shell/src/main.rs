@@ -76,6 +76,7 @@ fn execute(
         b"hello" => exec_req(console, initfs, b"hello"),
         b"exec" => exec_req(console, initfs, rest),
         b"services" => services_cmd(console, sup),
+        b"start" | b"stop" | b"restart" => svc_action(console, sup, cmd, rest),
         b"slot" => call_print(console, query, b"slot"),
         b"get" => {
             let mut req: alloc::vec::Vec<u8> = b"get ".to_vec();
@@ -120,6 +121,7 @@ fn help(console: &Console) -> bool {
         b"  echo <text>      print text",
         b"  exec <name>      run store program",
         b"  services         list supervised services",
+        b"  start|stop|restart <name>",
         b"  slot             active system slot",
         b"  get <key>        read configuration",
         b"  audit [count]    recent audit records",
@@ -180,6 +182,21 @@ fn services_cmd(console: &Console, sup: &CapSlot) -> bool {
         }
     }
     true
+}
+
+fn svc_action(console: &Console, sup: &CapSlot, verb: &[u8], name: &[u8]) -> bool {
+    let mut req: alloc::vec::Vec<u8> = alloc::vec::Vec::with_capacity(name.len() + 9);
+    req.extend_from_slice(verb);
+    req.push(b' ');
+    req.extend_from_slice(name);
+    match sup.call(msg::pack(&req)) {
+        Ok(reply) => {
+            let mut out = msg::unpack(&reply);
+            out.push(b'\n');
+            console.print(&out)
+        }
+        Err(e) => err_print(console, b"operation failed", e),
+    }
 }
 
 /// `audit [n]`: newest n (max 8) records, oldest first
