@@ -142,6 +142,10 @@ fn trim(mut s: &[u8]) -> &[u8] {
     s
 }
 
+fn find_service<'a>(services: &'a mut alloc::vec::Vec<Service>, name: &[u8]) -> Option<usize> {
+    services.iter().position(|s| s.name.as_bytes() == name)
+}
+
 fn fetch_program(fs: CapSlot, name: &[u8]) -> Result<alloc::vec::Vec<u8>, u64> {
     let mut req: alloc::vec::Vec<u8> = b"fetch ".to_vec();
     req.extend_from_slice(name);
@@ -290,7 +294,7 @@ fn handle_op(
     config: CapSlot,
     req: &[u8],
 ) -> alloc::vec::Vec<u8> {
-    let _ = (console, fs, query, config);
+    let _ = config;
     if req == b"status-count" {
         let mut v: alloc::vec::Vec<u8> = alloc::vec::Vec::new();
         push_num(&mut v, services.len() as u64);
@@ -315,6 +319,86 @@ fn handle_op(
         }
         return b"err: range".to_vec();
     }
+    if let Some(rest) = strip_prefix(req, b"restart ") {
+        let name = trim(rest);
+        if let Some(idx) = find_service(services, name) {
+            if let SvcState::Running(tid) = services[idx].state {
+                let _ = redoubt_userlib::kill(tid);
+                // exit gets reaped on the next loop, do it right away
+                services[idx].restart = true;
+                services[idx].state = SvcState::Waiting(redoubt_userlib::ticks() + 1);
+                drain_one(services, console, fs, query);
+                return b"ok restarting".to_vec();
+            }
+            services[idx].failures = 0;
+            services[idx].restart = true;
+            if spawn_service(idx, services, console, fs, query) {
+                return b"ok started".to_vec();
+            }
+            return b"err: spawn failed".to_vec();
+        }
+        return b"err: unknown".to_vec();
+    }
+    if let Some(rest) = strip_prefix(req, b"stop ") {
+        let name = trim(rest);
+        if let Some(idx) = find_service(services, name) {
+            match services[idx].state {
+                SvcState::Running(tid) => {
+                    services[idx].restart = false; // stay down when killed
+                    let _ = redoubt_userlib::kill(tid);
+                    drain_one(services, console, fs, query);
+                    return b"ok stopping".to_vec();
+                }
+                _ => return b"ok already-down".to_vec(),
+            }
+        }
+        return b"err: unknown".to_vec();
+    }
+    if let Some(rest) = strip_prefix(req, b"start ") {
+        let name = trim(rest);
+        if let Some(idx) = find_service(services, name) {
+            services[idx].restart = true;
+            services[idx].failures = 0;
+            if spawn_service(idx, services, console, fs, query) {
+                return b"ok started".to_vec();
+            }
+            return b"err: spawn failed".to_vec();
+        }
+        return b"err: unknown".to_vec();
+    }
     b"err: op?".to_vec()
+}
+
+/// reap exactly one exited child (used right after kill). does the same
+/// bookkeeping as the main loop.
+fn drain_one(
+    services: &mut alloc::vec::Vec<Service>,
+    console: CapSlot,
+    fs: CapSlot,
+    query: CapSlot,
+) {
+    let _ = (&console, &fs);
+    if let Ok(Some((tid, _code))) = redoubt_userlib::try_wait() {
+        for s in services.iter_mut() {
+            if let SvcState::Running(rtid) = s.state {
+                if rtid == tid {
+                    s.state = SvcState::Stopped;
+                }
+            }
+        }
+    } else {
+        // child might need another round, yield a bit
+        redoubt_userlib::sleep(2).ok();
+        if let Ok(Some((tid, _code))) = redoubt_userlib::try_wait() {
+            for s in services.iter_mut() {
+                if let SvcState::Running(rtid) = s.state {
+                    if rtid == tid {
+                        s.state = SvcState::Stopped;
+                    }
+                }
+            }
+        }
+        let _ = query;
+    }
 }
 
