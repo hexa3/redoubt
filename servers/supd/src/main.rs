@@ -13,6 +13,7 @@ use redoubt_userlib::{sys, CapSlot};
 // slot 3 config, slot 4 sup endpoint (served here)
 
 const MAX_SERVICES: usize = 6;
+const BASE_BACKOFF_TICKS: u64 = 20;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum SvcState {
@@ -210,7 +211,9 @@ fn spawn_service(
     }
 }
 
-/// answer commands
+/// the supd loop: reap exited children with backoff, restart what
+/// is due, and answer commands. one thread on purpose, the
+/// kernel's recv deadlines let me poll without threads.
 fn supervise(
     mut services: alloc::vec::Vec<Service>,
     console: CapSlot,
@@ -220,13 +223,61 @@ fn supervise(
     sup: CapSlot,
 ) -> ! {
     loop {
-        match sup.recv() {
+        // ---- reap exited children ----
+        while let Ok(Some((tid, code))) = redoubt_userlib::try_wait() {
+            let mut line: alloc::vec::Vec<u8> = alloc::vec::Vec::new();
+            let mut idx = None;
+            for (i, s) in services.iter_mut().enumerate() {
+                if let SvcState::Running(rtid) = s.state {
+                    if rtid == tid {
+                        s.state = SvcState::Stopped;
+                        s.failures += 1;
+                        idx = Some(i);
+                    }
+                }
+            }
+            if let Some(i) = idx {
+                let backoff = BASE_BACKOFF_TICKS << services[i].failures;
+                if services[i].restart {
+                    let at = redoubt_userlib::ticks() + backoff;
+                    services[i].state = SvcState::Waiting(at);
+                } else {
+                    services[i].state = SvcState::Stopped;
+                }
+                let _ = (&mut line, code);
+            } else {
+                let _ = tid;
+            }
+        }
+
+        // ---- restart services that are due ----
+        let now = redoubt_userlib::ticks();
+        let mut next_deadline = u64::MAX;
+        for i in 0..services.len() {
+            if let SvcState::Waiting(at) = services[i].state {
+                if at <= now {
+                    spawn_service(i, &mut services, console, fs, query);
+                    services[i].restarts += 1;
+                } else {
+                    next_deadline = next_deadline.min(at);
+                }
+            }
+        }
+
+        // ---- listen for commands until the next restart is due ----
+        let deadline = next_deadline.min(now + 200);
+        match sup.recv_until(deadline.max(now + 1)) {
             Ok((_, words)) => {
                 let req = msg::unpack(&words);
                 let reply = handle_op(&mut services, console, fs, query, config, &req);
                 sup.reply(msg::pack(&reply));
             }
-            Err(e) => sys::exit(e),
+            Err(e) => {
+                if e == 10 {
+                    continue; // E_TIMEDOUT: just our poll timeout
+                }
+                sys::exit(e); // lost our capability
+            }
         }
     }
 }
