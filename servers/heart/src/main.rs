@@ -3,16 +3,28 @@
 
 extern crate alloc;
 
+use redoubt_userlib::msg;
 use redoubt_userlib::{sys, CapSlot};
 
-// heart: prints a heartbeat every 2 seconds.
+// redoubt-heart: the first service supd looks after.
+//
+// supd spawns it with slot 0 = console (write only) and slot 1 = the query
+// endpoint (call only). prints a heartbeat now and then and answers a
+// simple ping.
 
 #[no_mangle]
 fn main() -> ! {
     redoubt_userlib::set_name("heart");
     let console = CapSlot(0);
+    let query = CapSlot(1);
+
+    // say hi in the audit log (if it works)
+    let _ = query.call(msg::pack(b"log heart started"));
 
     loop {
+        // ping: storaged tells us the active slot back;
+        // storaged dying shouldn't kill us.
+        let _ = query.call(msg::pack(b"slot"));
         let line: alloc::vec::Vec<u8> = b"[heart] beat\n".to_vec();
         if !redoubt_userlib::print_split(console, &line) {
             sys::exit(9); // console lost
