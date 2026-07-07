@@ -38,6 +38,7 @@ fn main() -> ! {
     };
     let initfs = CapSlot(1);
     let query = CapSlot(2);
+    let sup = CapSlot(3);
 
     // note: ipc messages only fit 40 bytes, every string
     // sent here has to fit in it, newline included.
@@ -49,14 +50,20 @@ fn main() -> ! {
         if text.is_empty() {
             continue;
         }
-        if !execute(&console, &initfs, &query, text) {
+        if !execute(&console, &initfs, &query, &sup, text) {
             sys::exit(8); // console lost
         }
     }
 }
 
 /// only false if the console endpoint broke
-fn execute(console: &Console, initfs: &CapSlot, query: &CapSlot, line: &[u8]) -> bool {
+fn execute(
+    console: &Console,
+    initfs: &CapSlot,
+    query: &CapSlot,
+    sup: &CapSlot,
+    line: &[u8],
+) -> bool {
     let (cmd, rest) = split_cmd(line);
     match cmd {
         b"help" => help(console),
@@ -68,6 +75,7 @@ fn execute(console: &Console, initfs: &CapSlot, query: &CapSlot, line: &[u8]) ->
         }
         b"hello" => exec_req(console, initfs, b"hello"),
         b"exec" => exec_req(console, initfs, rest),
+        b"services" => services_cmd(console, sup),
         b"slot" => call_print(console, query, b"slot"),
         b"get" => {
             let mut req: alloc::vec::Vec<u8> = b"get ".to_vec();
@@ -111,6 +119,7 @@ fn help(console: &Console) -> bool {
         &b"commands:"[..],
         b"  echo <text>      print text",
         b"  exec <name>      run store program",
+        b"  services         list supervised services",
         b"  slot             active system slot",
         b"  get <key>        read configuration",
         b"  audit [count]    recent audit records",
@@ -145,6 +154,32 @@ fn err_print(console: &Console, what: &[u8], e: u64) -> bool {
     push_num(&mut out, e);
     out.extend_from_slice(b")\n");
     console.print(&out)
+}
+
+/// `services`: count then one line per service
+fn services_cmd(console: &Console, sup: &CapSlot) -> bool {
+    let count = match sup.call(msg::pack(b"status-count")) {
+        Ok(w) => core::str::from_utf8(&msg::unpack(&w))
+            .ok()
+            .and_then(|s| s.trim().parse::<usize>().ok())
+            .unwrap_or(0),
+        Err(e) => return err_print(console, b"services failed", e),
+    };
+    for i in 0..count {
+        let mut req: alloc::vec::Vec<u8> = b"status ".to_vec();
+        push_num(&mut req, i as u64);
+        match sup.call(msg::pack(&req)) {
+            Ok(w) => {
+                let mut out = msg::unpack(&w);
+                out.push(b'\n');
+                if !console.print(&out) {
+                    return false;
+                }
+            }
+            Err(e) => return err_print(console, b"services failed", e),
+        }
+    }
+    true
 }
 
 /// `audit [n]`: newest n (max 8) records, oldest first
