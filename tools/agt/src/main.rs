@@ -234,8 +234,11 @@ fn cmd_mkvol(args: &[String]) -> Result<(), String> {
     )?;
     // slot B left empty (state byte zero, the header is all zeros)
 
-    // clear the start of the audit area
+    // clear staging + audit areas
     let zeros = [0u8; layout::SECTOR];
+    for lba in layout::STAGING_LBA..layout::STAGING_LBA + layout::STAGING_SECTORS {
+        vol.write_lba(lba, &zeros)?;
+    }
     for lba in layout::AUDIT_START_LBA..layout::AUDIT_START_LBA + 8 {
         vol.write_lba(lba, &zeros)?;
     }

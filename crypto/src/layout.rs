@@ -12,6 +12,7 @@
 //!   LBA 1034         slot B header
 //!   LBA 1036..2059   slot B payload
 //!   LBA 3072..16383  audit log, append only, hash chained
+//!   LBA 20480..20735 where update packages get staged
 //!
 //! security stuff (dev setup only):
 //! - the system definition (service list, identity) is signed
@@ -41,6 +42,10 @@ pub const AUDIT_START_LBA: u64 = 3072;
 
 pub const AUDIT_END_LBA: u64 = 16383;
 
+pub const STAGING_LBA: u64 = 20480;
+
+pub const STAGING_SECTORS: u64 = 256;
+
 /// how many payload bytes fit in a slot
 pub const PAYLOAD_CAP: usize = 1000 * SECTOR;
 
@@ -52,6 +57,8 @@ pub const SB_MAGIC: &[u8; 8] = b"RDBTVOL\x00";
 pub const CFG_MAGIC: &[u8; 8] = b"RDBTCFG\x00";
 
 pub const SLOT_MAGIC: &[u8; 8] = b"RDBTSLT\x00";
+
+pub const PKG_MAGIC: &[u8; 7] = b"RDBUPKG";
 
 pub const VOL_FORMAT_VERSION: u32 = 1;
 
@@ -285,6 +292,96 @@ pub fn slot_mac_ok(key: &[u8; 32], hdr: &[u8], ciphertext: &[u8]) -> bool {
     let expect = slot_mac(key, hdr, ciphertext);
     let got = &hdr[HDR_MAC_OFF..HDR_MAC_OFF + 32];
     constant_time_eq(&expect, got)
+}
+
+// ------------------------------------------------------- update packages
+// a staged package is a sealed slot image: the exact sectors (header, gap,
+// payload) that will go into the inactive slot, already encrypted and
+// mac'd with the volume key by the host tools. the outer staging header
+// has an ed25519 signature over that image. decrypting + digest + payload
+// signature check happens when storaged mounts/commits.
+
+pub const PKG_IMAGE_OFF: usize = 0x80;
+pub const PKG_LEN_OFF: usize = 0x10;
+
+pub const PKG_SHA_OFF: usize = 0x18;
+
+pub const PKG_SIG_OFF: usize = 0x38; // ed25519 over the image bytes
+
+/// full slot image size in bytes (header + gap sector + payload)
+pub const SLOT_IMAGE_MAX: usize = SECTOR * (2 + (PAYLOAD_CAP / SECTOR));
+
+/// build a whole sealed slot image: header sector, gap sector, and the
+/// encrypted payload. returns the image length
+pub fn build_slot_image(
+    img: &mut [u8],
+    generation: u64,
+    payload: &[u8],
+    payload_signature: &[u8; 64],
+    key: &[u8; 32],
+) -> usize {
+    assert!(img.len() >= SLOT_IMAGE_MAX);
+    for b in img.iter_mut() {
+        *b = 0;
+    }
+    write_slot_header(
+        &mut img[..SECTOR],
+        SlotId::A, // slot byte doesn't matter for security here
+        SLOT_STATE_VALID,
+        generation,
+        payload,
+        payload_signature,
+    );
+    let nonce = seal_nonce(generation);
+    let mut ct = Vec::from(payload);
+    xor_in_place(key, &nonce, &mut ct);
+    let mac = slot_mac(key, &img[..SECTOR], &ct);
+    img[SECTOR..] // gap stays zero
+        .iter_mut()
+        .for_each(|b| *b = 0);
+    img[HDR_MAC_OFF..HDR_MAC_OFF + 32].copy_from_slice(&mac);
+    let payload_start = 2 * SECTOR;
+    img[payload_start..payload_start + ct.len()].copy_from_slice(&ct);
+    payload_start + ct.len()
+}
+
+use alloc::vec::Vec;
+
+extern crate alloc;
+
+fn xor_in_place(key: &[u8; 32], nonce: &[u8; 12], data: &mut [u8]) {
+    super::chacha20::xor_stream(key, 0, nonce, data);
+}
+
+/// write a staging package around a slot image. `image_sig` is the
+/// ed25519 signature over the `img` bytes, made by the host tools
+pub fn write_stage_package(out: &mut [u8], img: &[u8], image_sig: &[u8; 64]) -> usize {
+    assert!(out.len() >= PKG_IMAGE_OFF + img.len());
+    for b in out.iter_mut() {
+        *b = 0;
+    }
+    out[0..7].copy_from_slice(PKG_MAGIC);
+    out[7] = 2; // version
+    out[PKG_LEN_OFF..PKG_LEN_OFF + 8].copy_from_slice(&(img.len() as u64).to_le_bytes());
+    out[PKG_SHA_OFF..PKG_SHA_OFF + 32].copy_from_slice(&super::sha256::sha256(img));
+    out[PKG_SIG_OFF..PKG_SIG_OFF + 64].copy_from_slice(image_sig);
+    out[PKG_IMAGE_OFF..PKG_IMAGE_OFF + img.len()].copy_from_slice(img);
+    PKG_IMAGE_OFF + img.len()
+}
+
+/// read the staging header, no keys needed: gives back the image
+/// bytes and its signature. you still have to verify the signature after.
+pub fn parse_stage_package(buf: &[u8]) -> Option<(&[u8], [u8; 64])> {
+    if buf.len() < PKG_IMAGE_OFF || &buf[0..7] != PKG_MAGIC || buf[7] != 2 {
+        return None;
+    }
+    let len = u64::from_le_bytes(buf[PKG_LEN_OFF..PKG_LEN_OFF + 8].try_into().ok()?) as usize;
+    if len > SLOT_IMAGE_MAX || buf.len() < PKG_IMAGE_OFF + len {
+        return None;
+    }
+    let mut sig = [0u8; 64];
+    sig.copy_from_slice(&buf[PKG_SIG_OFF..PKG_SIG_OFF + 64]);
+    Some((&buf[PKG_IMAGE_OFF..PKG_IMAGE_OFF + len], sig))
 }
 
 pub const AUD_MAGIC: u32 = 0x31445541; // "AUD1" little endian
