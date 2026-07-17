@@ -1,3 +1,10 @@
+//! syscalls. every capability check happens here, in the kernel.
+//!
+//! deal with trap.rs: dispatch gets the trapped task's whole
+//! TrapFrame and returns the TrapFrame to resume with iretq,
+//! usually the same one, sometimes another task's after a context switch,
+//! and blocking calls just never return to whoever called.
+
 use alloc::collections::VecDeque;
 
 use crate::caps::{self, Cap};
@@ -32,13 +39,17 @@ pub mod num {
 pub const WAIT_NOHANG: u64 = 1;
 
 pub const E_OK: u64 = 0;
+
 pub const E_CAP_MISSING: u64 = 1;
 pub const E_CAP_DENIED: u64 = 2;
 pub const E_NO_REPLY_WAITING: u64 = 4;
+
 pub const E_BAD_ARG: u64 = 5;
+
 pub const E_NO_CHILDREN: u64 = 6;
 /// the receiver handling an ipc call exited before it replied
 pub const E_PEER_DIED: u64 = 7;
+
 /// the endpoint already has a receiver working on an earlier call
 pub const E_ENDPOINT_BUSY: u64 = 8;
 /// nothing to do and the caller said don't wait (WAIT_NOHANG)
@@ -142,7 +153,10 @@ pub fn dispatch(frame_ptr: *mut TrapFrame) -> *mut TrapFrame {
     }
 }
 
-/// cpu exceptions from ring 3 come here (see FAULT_STUB in trap.rs)
+/// cpu exceptions from ring 3 end up here. the trap stub gives us a normal
+/// TrapFrame (throwing away the hardware error word if there is one) and it
+/// goes through the same exit path as SYS_EXIT. a fault in the kernel prints
+/// and halts.
 #[no_mangle]
 pub unsafe extern "sysv64" fn handle_user_fault(
     frame_ptr: *mut TrapFrame,
@@ -158,6 +172,7 @@ pub unsafe extern "sysv64" fn handle_user_fault(
             x86_64::instructions::hlt();
         }
     }
+
     let Some(tid) = sched::current() else {
         kprintln!("[redoubt] FATAL user exception #{vector} without current task");
         loop {
@@ -249,6 +264,8 @@ fn itoa_small(mut v: usize) -> alloc::string::String {
     digits.reverse();
     alloc::string::String::from_utf8(digits).unwrap()
 }
+
+// ------------------------------------------------------- yield / exit
 
 fn yield_task(tid: usize, frame_ptr: *mut TrapFrame) -> *mut TrapFrame {
     // only queue ourselves if something else can run, otherwise keep Running
@@ -542,8 +559,6 @@ fn sys_wait(tid: usize, frame_ptr: *mut TrapFrame, flags: u64, child: u64) -> *m
         None => sched::park_idle(),
     }
 }
-
-// ------------------------------------------------------------------- ipc
 
 /// check that `slot` has an Endpoint cap with `need` rights
 fn get_endpoint_cap(tid: usize, slot: u64, need: u64) -> Result<u64, u64> {
@@ -1175,8 +1190,15 @@ fn block_io(frame_ptr: *mut TrapFrame, tid: usize, a: [u64; 6], write: bool) -> 
         return frame_ptr;
     }
 
-    let _ = cap_base;
-    let lba = rel_lba;
+    // turn the relative offset into a real lba inside the window
+    let lba = match cap_base.checked_add(rel_lba) {
+        Some(l) => l,
+        None => {
+            let f = unsafe { &mut *frame_ptr };
+            f.rax = E_BAD_ARG;
+            return frame_ptr;
+        }
+    };
 
     let cr3 = current_cr3();
     let mut sector_buf = [0u8; MAX_BLOCK_SECTORS as usize * 512];
