@@ -3,6 +3,7 @@
 //! commands:
 //!   keygen   - make an ed25519 dev signing pair
 //!   mkvol    - make/format the volume (store.img)
+//!   updpack  - build, sign, and stage an update package into a volume
 //!   inspect  - print volume/slot/audit state
 //!
 //! real signing keys should come from outside the repo, the dev pair under
@@ -20,6 +21,7 @@ fn main() {
     let r = match args.get(1).map(|s| s.as_str()) {
         Some("keygen") => cmd_keygen(&args[2..]),
         Some("mkvol") => cmd_mkvol(&args[2..]),
+        Some("updpack") => cmd_updpack(&args[2..]),
         Some("inspect") => cmd_inspect(&args[2..]),
         _ => usage(),
     };
@@ -33,6 +35,7 @@ fn usage() -> Result<(), String> {
     println!(
         "usage:\n  redoubt-tools keygen --out <prefix>\n  \
          redoubt-tools mkvol --image <img> [--size-mb N] --key <prefix>\n  \
+         redoubt-tools updpack --image <img> --payload <file> --gen N --key <prefix> [--corrupt]\n  \
          redoubt-tools inspect --image <img>"
     );
     Ok(())
@@ -47,6 +50,10 @@ fn arg_of(args: &[String], flag: &str) -> Option<String> {
 
 fn hex_encode(b: &[u8]) -> String {
     b.iter().map(|x| format!("{x:02x}")).collect()
+}
+
+fn flag_present(args: &[String], flag: &str) -> bool {
+    args.iter().any(|a| a == flag)
 }
 
 fn hex_decode(s: &str) -> Result<Vec<u8>, String> {
@@ -280,6 +287,61 @@ fn write_slot(
 
     vol.write_lba(slot.hdr_lba(), &hdr)?;
     vol.write_lba(slot.payload_lba(), &region)
+}
+
+fn cmd_updpack(args: &[String]) -> Result<(), String> {
+    let image = arg_of(args, "--image").ok_or("updpack needs --image")?;
+    let payload_path = arg_of(args, "--payload").ok_or("updpack needs --payload <file>")?;
+    let gen: u64 = arg_of(args, "--gen")
+        .ok_or("updpack needs --gen N")?
+        .parse()
+        .map_err(|_| "bad --gen")?;
+    let key_prefix = arg_of(args, "--key").unwrap_or_else(|| "keys/dev/redoubt".into());
+    let corrupt = flag_present(args, "--corrupt");
+
+    let seed = load_key(&key_prefix)?;
+    let mut vol = Volume::open(Path::new(&image))?;
+
+    // read the volume key from the superblock (dev setup: key lives there)
+    let mut sb = [0u8; layout::SECTOR];
+    vol.read_lba(0, 1, &mut sb)?;
+    layout::parse_superblock(&sb).ok_or("not a formatted redoubt volume".to_string())?;
+    let mut vol_key = [0u8; 32];
+    vol_key.copy_from_slice(&sb[layout::SB_KEY_OFF..layout::SB_KEY_OFF + 32]);
+
+    let payload = std::fs::read(&payload_path).map_err(|e| format!("{payload_path}: {e}"))?;
+    let payload_sig = ed25519::sign(&seed, &payload);
+
+    // seal the whole slot image (header + gap + encrypted payload)
+    let mut img = vec![0u8; layout::SLOT_IMAGE_MAX];
+    let img_len = layout::build_slot_image(&mut img, gen, &payload, &payload_sig, &vol_key);
+    img.truncate(img_len);
+    let image_sig = ed25519::sign(&seed, &img);
+
+    let mut pkg = vec![0u8; layout::PKG_IMAGE_OFF + img.len()];
+    let total = layout::write_stage_package(&mut pkg, &img, &image_sig);
+    if corrupt {
+        // mess with the sealed image after signing: exactly what a
+        // bad delivery channel would do. the device side
+        // ed25519 check has to reject this
+        pkg[layout::PKG_IMAGE_OFF + 2 * layout::SECTOR] ^= 0x20;
+    }
+    while pkg.len() % layout::SECTOR != 0 || pkg.len() < total {
+        pkg.push(0);
+    }
+    if total > (layout::STAGING_SECTORS as usize) * layout::SECTOR {
+        return Err("package exceeds staging region".into());
+    }
+    vol.write_lba(layout::STAGING_LBA, &pkg)?;
+    vol.flush()?;
+
+    let sha_hex = hex_encode(&sha256::sha256(&payload));
+    if corrupt {
+        println!("staged CORRUPTED package gen {gen} ({sha_hex}) - device must reject");
+    } else {
+        println!("staged package gen {gen}");
+    }
+    Ok(())
 }
 
 // ---------------------------------------------------------------- inspect
