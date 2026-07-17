@@ -11,14 +11,11 @@ use x86_64::instructions::interrupts;
 use x86_64::instructions::port::Port;
 
 const SR_BSY: u8 = 0x80;
-
 const SR_DRQ: u8 = 0x08;
-
 const SR_ERR: u8 = 0x01;
 
 /// spin limits. qemu finishes way before these run out
 const SPIN_IDENTIFY: usize = 5_000_000;
-
 const SPIN_DATA: usize = 20_000_000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -82,6 +79,12 @@ impl Drive {
     }
 
     fn setup_lba48(&self, lba: u64, count: u16) -> Result<(), AtaError> {
+        if count == 0
+            || count > 256
+            || lba + count as u64 > self.sectors
+        {
+            return Err(AtaError::BadArgs);
+        }
         self.select();
         self.p_out(2, (count >> 8) as u8); // sector count high
         self.p_out(3, (lba >> 24) as u8);
@@ -193,7 +196,6 @@ impl Drive {
 use spin::Mutex;
 
 static PRIMARY_DRIVE: Mutex<Option<Drive>> = Mutex::new(None);
-
 static SECONDARY_DRIVE: Mutex<Option<Drive>> = Mutex::new(None);
 
 fn probe_bus(bus_io: u16, bus_ctrl: u16, slot: &Mutex<Option<Drive>>) -> usize {
