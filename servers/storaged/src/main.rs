@@ -100,6 +100,8 @@ struct State {
     pubkey: [u8; 32],
 }
 
+// ------------------------------------------------------------ utilities
+
 fn say(console: CapSlot, s: &[u8]) {
     let _ = redoubt_userlib::print_split(console, s);
 }
@@ -417,6 +419,8 @@ fn slot_validates(
     validate_and_load(cap, key, slot, pubkey, workspace()).is_some()
 }
 
+// --------------------------------------------------------------- audit
+
 /// replay the hash chain from record 0, puts the append position after
 /// the last good record. a broken chain gets reported, never fixed
 /// quietly: records after the break become free space for new events.
@@ -630,21 +634,27 @@ fn serve(
     config: CapSlot,
     _block_unused: Option<CapSlot>,
 ) -> ! {
+    // event loop over both endpoints with timeouts. deadlines limit every
+    // wait to ~1s.
+    const SLICE_TICKS: u64 = 100;
     loop {
-        match query.recv() {
+        let config_deadline = redoubt_userlib::ticks() + SLICE_TICKS;
+        match query.recv_until(redoubt_userlib::ticks() + SLICE_TICKS) {
             Ok((_, words)) => {
                 let req = msg::unpack(&words);
                 let reply = handle_query(&mut st, console, &req);
                 query.reply(msg::pack(&reply));
             }
+            Err(10) => {} // E_TIMEDOUT: nothing queued, go to the next one
             Err(e) => sys::exit(e),
         }
-        match config.recv() {
+        match config.recv_until(config_deadline) {
             Ok((_, words)) => {
                 let req = msg::unpack(&words);
                 let reply = handle_config(&mut st, console, &req);
                 config.reply(msg::pack(&reply));
             }
+            Err(10) => {}
             Err(e) => sys::exit(e),
         }
     }
