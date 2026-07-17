@@ -77,6 +77,7 @@ fn execute(
         b"exec" => exec_req(console, initfs, rest),
         b"services" => services_cmd(console, sup),
         b"start" | b"stop" | b"restart" => svc_action(console, sup, cmd, rest),
+        b"update" => call_print(console, sup, b"update"),
         b"slot" => call_print(console, query, b"slot"),
         b"get" => {
             let mut req: alloc::vec::Vec<u8> = b"get ".to_vec();
@@ -122,6 +123,7 @@ fn help(console: &Console) -> bool {
         b"  exec <name>      run store program",
         b"  services         list supervised services",
         b"  start|stop|restart <name>",
+        b"  update           apply staged update",
         b"  slot             active system slot",
         b"  get <key>        read configuration",
         b"  audit [count]    recent audit records",
