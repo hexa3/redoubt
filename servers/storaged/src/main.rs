@@ -220,6 +220,8 @@ fn bw(cap: CapSlot, lba: u64, sectors: u16, buf: &[u8]) -> bool {
     redoubt_userlib::block_write(cap, lba, sectors, buf).is_ok()
 }
 
+// -------------------------------------------------------------- mounting
+
 fn mount(st: &mut State, cap: CapSlot, console: CapSlot) {
     let mut sec = [0u8; layout::SECTOR];
 
@@ -248,8 +250,35 @@ fn mount(st: &mut State, cap: CapSlot, console: CapSlot) {
     // ---- check A/B and roll back automatically ----
     let mut active = active_sb;
     if !superblock_ok {
-        say(console, b"[storaged] superblock corrupt: RECOVERY mode\n");
-        return;
+        // after a power cut the superblock sector can be broken while the slots
+        // are fine. recover from the slots: take the newer generation, if it's a
+        // tie keep the saved target, otherwise pick A.
+        let gen_a = validate_and_load(cap, &key, layout::SlotId::A, &st.pubkey, workspace())
+            .map(|(_, gen)| gen);
+        let gen_b = validate_and_load(cap, &key, layout::SlotId::B, &st.pubkey, workspace())
+            .map(|(_, gen)| gen);
+        active = match (gen_a, gen_b) {
+            (Some(a), Some(b)) if b > a => Some(layout::SlotId::B),
+            (Some(_), Some(_)) if active_sb == Some(layout::SlotId::B) => Some(layout::SlotId::B),
+            (Some(_), Some(_)) => Some(layout::SlotId::A),
+            (Some(_), None) => Some(layout::SlotId::A),
+            (None, Some(_)) => Some(layout::SlotId::B),
+            (None, None) => None,
+        };
+        gens = [gen_a.unwrap_or(0), gen_b.unwrap_or(0)];
+        let Some(recovered) = active else {
+            say(console, b"[storaged] no verifiable slot: RECOVERY mode\n");
+            scan_audit(st, cap);
+            audit_raw(st, b"superblock recovery failed");
+            return;
+        };
+        let mut repaired = [0u8; layout::SECTOR];
+        layout::write_superblock(&mut repaired, Some(recovered), gens[0], gens[1], &key);
+        if bw(cap, layout::SUPERBLOCK_LBA, 1, &repaired) {
+            scan_audit(st, cap);
+            audit_raw(st, b"superblock recovered");
+            say(console, b"[storaged] superblock recovered from slots\n");
+        }
     }
     if !slot_validates(cap, &key, active, &st.pubkey) {
         if let Some(a) = active {
