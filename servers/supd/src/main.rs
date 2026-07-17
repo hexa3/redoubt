@@ -306,7 +306,6 @@ fn handle_op(
     config: CapSlot,
     req: &[u8],
 ) -> alloc::vec::Vec<u8> {
-    let _ = config;
     if req == b"status-count" {
         let mut v: alloc::vec::Vec<u8> = alloc::vec::Vec::new();
         push_num(&mut v, services.len() as u64);
@@ -377,6 +376,12 @@ fn handle_op(
             return b"err: spawn failed".to_vec();
         }
         return b"err: unknown".to_vec();
+    }
+    if req == b"update" {
+        match config.call(msg::pack(b"begin-update")) {
+            Ok(w) => return msg::unpack(&w),
+            Err(_) => return b"err: storage".to_vec(),
+        }
     }
     b"err: op?".to_vec()
 }
