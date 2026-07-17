@@ -22,6 +22,7 @@ pub const FACTORY_PAYLOAD: &[u8] =
 const FACTORY_CONFIG: &[u8] = b"hostname=redoubt-dev-01\n";
 
 static PUB_KEY_BYTES: &[u8] = include_bytes!(env!("REDOUBT_STORE_PUB_FILE"));
+static UPDATED_ELF: &[u8] = include_bytes!(env!("REDOUBT_UPDATED_ELF"));
 
 fn pub_key() -> [u8; ed25519::PUBLIC_LEN] {
     let mut k = [0u8; 32];
@@ -478,21 +479,174 @@ fn slot_status_text(st: &State) -> alloc::vec::Vec<u8> {
     }
 }
 
+/// begin-update: check + apply the staged package into the inactive slot,
+/// then commit only after checking it again by itself. the update agent is a
+/// separate process that can only read the staging area and write the
+/// inactive slot. it can't touch the running slot or the superblock.
+fn run_update(st: &mut State, console: CapSlot) -> alloc::vec::Vec<u8> {
+    let Some(block) = st.block else {
+        return b"err: no volume".to_vec();
+    };
+    let active = st.active;
+    let inactive = match active.map(|s| s.other()) {
+        Some(o) => o,
+        None => layout::SlotId::A, // recovery installs into slot A
+    };
+
+    // make smaller caps for the update agent
+    // derived caps need R_GRANT to be passed on at spawn;
+    // the child's grant mask still limits what it gets.
+    let stage_cap = match block.derive_block(
+        redoubt_userlib::R_READ | redoubt_userlib::R_GRANT,
+        layout::STAGING_LBA,
+        layout::STAGING_SECTORS,
+    ) {
+        Ok(c) => c,
+        Err(e) => return fmt_err(b"err: derive stage ", e),
+    };
+    let slot_lo = inactive.hdr_lba();
+    let slot_len = 2 + SLOT_PAYLOAD_SECTORS - (inactive.payload_lba() - inactive.hdr_lba());
+    let slot_cap = match block.derive_block(
+        redoubt_userlib::R_WRITE | redoubt_userlib::R_GRANT,
+        slot_lo,
+        slot_len,
+    ) {
+        Ok(c) => c,
+        Err(e) => return fmt_err(b"err: derive slot ", e),
+    };
+
+    let child = match redoubt_userlib::spawn(
+        UPDATED_ELF,
+        &[
+            (stage_cap, redoubt_userlib::R_READ),
+            (slot_cap, redoubt_userlib::R_WRITE),
+        ],
+    ) {
+        Ok(t) => t,
+        Err(e) => return fmt_err(b"err: spawn updated ", e),
+    };
+
+    // wait for the agent, with a timeout
+    let deadline = redoubt_userlib::ticks() + 1200; // ~12s incl. signature math
+    let exit_code = loop {
+        match redoubt_userlib::try_wait() {
+            Ok(Some((tid, code))) if tid == child => break code,
+            Ok(Some((_other, _code))) => continue,
+            Ok(None) => {}
+            Err(_) => break 0xFFFF,
+        }
+        if redoubt_userlib::ticks() >= deadline {
+            break 0xFFFE;
+        }
+        if redoubt_userlib::sleep(10).is_err() {
+            break 0xFFFE;
+        }
+    };
+
+    let mut line: alloc::vec::Vec<u8> = b"update ".to_vec();
+    match exit_code {
+        0 => {
+            // check it again by itself before committing
+            let scratch = workspace();
+            match validate_and_load(block, &st.vol_key, inactive, &st.pubkey, scratch.as_mut()) {
+                Some((_len, gen)) => {
+                    if !commit_slot(st, block, inactive, gen) {
+                        line.extend_from_slice(b"commit-fail");
+                        audit_raw(st, &line);
+                        return b"err: commit failed".to_vec();
+                    }
+                    line.extend_from_slice(b"applied gen ");
+                    push_num(&mut line, gen);
+                    audit_raw(st, &line);
+                    return b"ok applied; reboot".to_vec();
+                }
+                None => {
+                    line.extend_from_slice(b"validate-fail");
+                    audit_raw(st, &line);
+                    return b"err: applied but validation failed".to_vec();
+                }
+            }
+        }
+        16 => {
+            line.extend_from_slice(b"reject bad-signature");
+            audit_raw(st, &line);
+            b"err: BAD SIGNATURE".to_vec()
+        }
+        17 => {
+            line.extend_from_slice(b"reject no-package");
+            audit_raw(st, &line);
+            b"err: no staged package".to_vec()
+        }
+        18 => {
+            line.extend_from_slice(b"io-error");
+            audit_raw(st, &line);
+            b"err: staging io error".to_vec()
+        }
+        c => {
+            line.extend_from_slice(b"agent-exit ");
+            push_num(&mut line, c);
+            audit_raw(st, &line);
+            b"err: agent failed".to_vec()
+        }
+    }
+}
+
+/// flip the superblock's active slot (pretty much atomically): a half written sector
+/// fails the mac on the next mount and it falls back to the other good slot.
+fn commit_slot(st: &mut State, cap: CapSlot, new_active: layout::SlotId, gen: u64) -> bool {
+    // never let an old package roll the system back
+    if st.active.is_some() && gen <= st.generation {
+        return false;
+    }
+    let mut gens = [0u64; 2];
+    gens[(new_active.num() - 1) as usize] = gen;
+    // keep the other generation to compare freshness
+    if let Some(old) = st.active {
+        if old != new_active {
+            gens[(old.num() - 1) as usize] = st.generation;
+        }
+    }
+    let mut sb = [0u8; layout::SECTOR];
+    layout::write_superblock(&mut sb, Some(new_active), gens[0], gens[1], &st.vol_key);
+    if bw(cap, layout::SUPERBLOCK_LBA, 1, &sb) {
+        st.active = Some(new_active);
+        st.generation = gen;
+        true
+    } else {
+        false
+    }
+}
+
+fn fmt_err(prefix: &[u8], errno: u64) -> alloc::vec::Vec<u8> {
+    let mut v = prefix.to_vec();
+    push_num(&mut v, errno);
+    v
+}
+
 fn serve(
     mut st: State,
     console: CapSlot,
     query: CapSlot,
-    _config: CapSlot,
+    config: CapSlot,
     _block_unused: Option<CapSlot>,
 ) -> ! {
     loop {
-        let (_, words) = match query.recv() {
-            Ok(r) => r,
+        match query.recv() {
+            Ok((_, words)) => {
+                let req = msg::unpack(&words);
+                let reply = handle_query(&mut st, console, &req);
+                query.reply(msg::pack(&reply));
+            }
             Err(e) => sys::exit(e),
-        };
-        let req = msg::unpack(&words);
-        let reply = handle_query(&mut st, console, &req);
-        query.reply(msg::pack(&reply));
+        }
+        match config.recv() {
+            Ok((_, words)) => {
+                let req = msg::unpack(&words);
+                let reply = handle_config(&mut st, console, &req);
+                config.reply(msg::pack(&reply));
+            }
+            Err(e) => sys::exit(e),
+        }
     }
 }
 
@@ -577,5 +731,13 @@ fn read_audit_record(st: &State, seq: u64) -> alloc::vec::Vec<u8> {
     v.push(b' ');
     v.extend_from_slice(data);
     v
+}
+
+fn handle_config(st: &mut State, console: CapSlot, req: &[u8]) -> alloc::vec::Vec<u8> {
+    if req == b"begin-update" {
+        run_update(st, console)
+    } else {
+        b"err: config?".to_vec()
+    }
 }
 

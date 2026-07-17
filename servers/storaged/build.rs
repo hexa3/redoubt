@@ -21,6 +21,13 @@ fn main() {
     );
     println!("cargo:rerun-if-changed={}.pub", key_prefix.display());
 
+    let updated = PathBuf::from(
+        std::env::var_os("CARGO_BIN_FILE_REDOUBT_UPDATED_redoubt-updated")
+            .expect("updated artifact dependency missing"),
+    );
+    println!("cargo:rustc-env=REDOUBT_UPDATED_ELF={}", updated.display());
+    println!("cargo:rerun-if-changed={}", updated.display());
+
     let ld = PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").unwrap())
         .parent()
         .unwrap()

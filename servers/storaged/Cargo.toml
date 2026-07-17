@@ -12,3 +12,5 @@ test = false
 redoubt-userlib = { path = "../../userlib" }
 redoubt-crypto = { path = "../../crypto" }
 
+[build-dependencies]
+redoubt-updated = { path = "../updated", artifact = "bin", target = "x86_64-unknown-none" }
