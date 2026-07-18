@@ -498,6 +498,8 @@ fn audit_raw(st: &mut State, text: &[u8]) {
     }
 }
 
+// ------------------------------------------------------- saving config
+
 fn persist_overrides(st: &mut State) -> bool {
     let Some(cap) = st.block else { return false };
     st.cfg_gen += 1;
@@ -518,6 +520,67 @@ fn slot_status_text(st: &State) -> alloc::vec::Vec<u8> {
         }
         _ => b"unknown".to_vec(),
     }
+}
+
+/// check one system slot again by itself for the recovery console. this never
+/// trusts the generation in the superblock: the checked slot
+/// header, ciphertext mac, plaintext digest and payload signature are all
+/// checked again before saying the slot can boot.
+fn inspect_slot(st: &State, slot: layout::SlotId) -> alloc::vec::Vec<u8> {
+    let mut out = alloc::vec::Vec::new();
+    out.push(if slot.num() == 1 { b'A' } else { b'B' });
+    let Some(block) = st.block else {
+        out.extend_from_slice(b" unavailable");
+        return out;
+    };
+    match validate_and_load(block, &st.vol_key, slot, &st.pubkey, workspace()) {
+        Some((_len, generation)) => {
+            out.extend_from_slice(b" valid gen ");
+            push_num(&mut out, generation);
+        }
+        None => out.extend_from_slice(b" INVALID"),
+    }
+    out
+}
+
+/// make a *checked* slot the next one to boot. this is not the same as
+/// committing an update, recovery can pick an older good slot. it only
+/// changes the superblock pointer, it never writes code or payload bytes
+/// and needs the exact `confirm` token to do anything.
+fn select_verified_slot(st: &mut State, target: layout::SlotId) -> alloc::vec::Vec<u8> {
+    let Some(block) = st.block else {
+        return b"err: no volume".to_vec();
+    };
+    let Some((_len, target_gen)) =
+        validate_and_load(block, &st.vol_key, target, &st.pubkey, workspace())
+    else {
+        return b"err: target INVALID".to_vec();
+    };
+
+    // read and check the pointer again right before replacing it;
+    // a broken superblock has to go to recovery, never get overwritten blindly.
+    let mut sb = [0u8; layout::SECTOR];
+    if !br(block, layout::SUPERBLOCK_LBA, 1, &mut sb) || !layout::superblock_valid(&st.vol_key, &sb)
+    {
+        return b"err: superblock".to_vec();
+    }
+    let Some((_previous, mut gen_a, mut gen_b)) = layout::parse_superblock(&sb) else {
+        return b"err: superblock".to_vec();
+    };
+    if target == layout::SlotId::A {
+        gen_a = target_gen;
+    } else {
+        gen_b = target_gen;
+    }
+    layout::write_superblock(&mut sb, Some(target), gen_a, gen_b, &st.vol_key);
+    if !bw(block, layout::SUPERBLOCK_LBA, 1, &sb) {
+        return b"err: pointer write".to_vec();
+    }
+
+    let mut out = b"ok selected ".to_vec();
+    out.push(if target.num() == 1 { b'A' } else { b'B' });
+    out.extend_from_slice(b"; reboot");
+    out
 }
 
 /// begin-update: check + apply the staged package into the inactive slot,
@@ -705,6 +768,12 @@ fn handle_query(st: &mut State, console: CapSlot, req: &[u8]) -> alloc::vec::Vec
     if req == b"slot" {
         return slot_status_text(st);
     }
+    if req == b"slot-a" {
+        return inspect_slot(st, layout::SlotId::A);
+    }
+    if req == b"slot-b" {
+        return inspect_slot(st, layout::SlotId::B);
+    }
     if let Some(rest) = strip_prefix(req, b"get ") {
         let key = trim(rest);
         match lookup(st, key) {
@@ -831,8 +900,11 @@ fn handle_config(st: &mut State, console: CapSlot, req: &[u8]) -> alloc::vec::Ve
         }
     } else if req == b"begin-update" {
         run_update(st, console)
+    } else if req == b"select-slot a confirm" {
+        select_verified_slot(st, layout::SlotId::A)
+    } else if req == b"select-slot b confirm" {
+        select_verified_slot(st, layout::SlotId::B)
     } else {
         b"err: config?".to_vec()
     }
 }
-
