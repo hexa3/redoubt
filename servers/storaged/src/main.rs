@@ -47,6 +47,20 @@ struct RosterEntry {
     restart: bool,
 }
 
+/// an app slot that checked out and can run. entries only get added after
+/// the encrypted bytes, digest, and package signature all get checked at mount
+/// or after an install finished.
+#[derive(Clone, Copy)]
+struct AppEntry {
+    slot: u8,
+    name: [u8; layout::APP_NAME_MAX],
+    name_len: usize,
+    payload_len: usize,
+    version: u64,
+    payload_sha: [u8; 32],
+    signature: [u8; 64],
+}
+
 #[no_mangle]
 fn main() -> ! {
     redoubt_userlib::set_name("storaged");
@@ -74,6 +88,8 @@ fn main() -> ! {
         audit_seq: 0,
         audit_prev: [0u8; 32],
         pubkey: pub_key(),
+        apps: alloc::vec::Vec::new(),
+        cached_app: None,
     };
 
     match block {
@@ -98,6 +114,10 @@ struct State {
     audit_seq: u64,
     audit_prev: [u8; 32],
     pubkey: [u8; 32],
+    apps: alloc::vec::Vec<AppEntry>,
+    /// the last program that checked out, still sitting in `WORKSPACE` for its
+    /// chunks to initfs. anything that changes stuff throws this cache away.
+    cached_app: Option<AppEntry>,
 }
 
 // ------------------------------------------------------------ utilities
@@ -355,8 +375,9 @@ fn mount(st: &mut State, cap: CapSlot, console: CapSlot) {
         }
     }
 
-    // ---- audit replay ----
+    // ---- audit replay + installed apps ----
     scan_audit(st, cap);
+    load_apps(st, cap);
     let mut line: alloc::vec::Vec<u8> = b"boot slot".to_vec();
     line.push(if active.num() == 1 { b'A' } else { b'B' });
     audit_raw(st, &line);
@@ -431,6 +452,114 @@ fn validate_and_load(
         return None;
     }
     Some((len, hdr.generation))
+}
+
+fn app_name_valid(name: &[u8]) -> bool {
+    !name.is_empty()
+        && name.len() <= layout::APP_NAME_MAX
+        && name.iter().all(|b| b.is_ascii_alphanumeric() || *b == b'-')
+}
+
+fn app_entry_from_header(h: layout::AppHeader) -> AppEntry {
+    AppEntry {
+        slot: h.slot,
+        name: h.name,
+        name_len: h.name_len,
+        payload_len: h.payload_len,
+        version: h.version,
+        payload_sha: h.payload_sha,
+        signature: h.signature,
+    }
+}
+
+fn same_app_name(entry: &AppEntry, name: &[u8]) -> bool {
+    entry.name_len == name.len() && entry.name[..entry.name_len] == *name
+}
+
+fn best_app(st: &State, name: &[u8]) -> Option<AppEntry> {
+    st.apps
+        .iter()
+        .copied()
+        .filter(|a| same_app_name(a, name))
+        .max_by_key(|a| a.version)
+}
+
+/// read, check, decrypt, hash, and check the signature of one app
+/// the caller owns the buffer, never use what's in it after a
+/// failed return.
+fn validate_and_load_app(
+    cap: CapSlot,
+    key: &[u8; 32],
+    slot: u8,
+    pubkey: &[u8; 32],
+    out: &mut [u8],
+) -> Option<AppEntry> {
+    let lba = layout::app_slot_lba(slot)?;
+    let mut hdr_sec = [0u8; layout::SECTOR];
+    if !br(cap, lba, 1, &mut hdr_sec) {
+        return None;
+    }
+    let Some(hdr) = layout::parse_app_header(&hdr_sec) else {
+        return None; // an empty app slot is normal
+    };
+    if hdr.slot != slot || !app_name_valid(&hdr.name[..hdr.name_len]) || out.len() < hdr.payload_len
+    {
+        return None;
+    }
+    let len = hdr.payload_len;
+    let mut h = hmac::HmacSha256::new(key);
+    h.update(&hdr_sec[..layout::APP_HDR_MAC_OFF]);
+    let mut done = 0usize;
+    while done < len {
+        let take = (len - done).min(8 * layout::SECTOR);
+        let sectors = ((take + layout::SECTOR - 1) / layout::SECTOR) as u16;
+        let buf = &mut out[done..done + sectors as usize * layout::SECTOR];
+        if !br(cap, lba + 1 + (done / layout::SECTOR) as u64, sectors, buf) {
+            return None;
+        }
+        h.update(&buf[..take]);
+        redoubt_crypto::chacha20::xor_stream(
+            key,
+            (done / 64) as u32,
+            &layout::app_nonce(slot, hdr.version),
+            &mut buf[..take],
+        );
+        done += take;
+    }
+    if !layout::constant_time_eq(
+        &h.finalize(),
+        &hdr_sec[layout::APP_HDR_MAC_OFF..layout::APP_HDR_MAC_END],
+    ) {
+        return None;
+    }
+    let digest = sha256::sha256(&out[..len]);
+    if !layout::constant_time_eq(&digest, &hdr.payload_sha) {
+        return None;
+    }
+    let signed = layout::app_signing_message(
+        &hdr.name[..hdr.name_len],
+        hdr.version,
+        len,
+        &hdr.payload_sha,
+    );
+    if ed25519::verify(pubkey, &signed, &hdr.signature) != Ok(()) {
+        return None;
+    }
+    Some(app_entry_from_header(hdr))
+}
+
+fn load_apps(st: &mut State, cap: CapSlot) {
+    st.apps.clear();
+    st.cached_app = None;
+    for slot in 0..layout::APP_SLOTS as u8 {
+        let valid = validate_and_load_app(cap, &st.vol_key, slot, &st.pubkey, workspace());
+        if let Some(entry) = valid {
+            st.apps.push(entry);
+        } else {
+            // bad/empty candidates never run. don't erase
+            // them here: keeping the bytes means i can see what happened after a power cut.
+        }
+    }
 }
 
 fn zero_header(cap: CapSlot, slot: layout::SlotId) {
