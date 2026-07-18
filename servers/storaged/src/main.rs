@@ -781,6 +781,12 @@ fn read_audit_record(st: &State, seq: u64) -> alloc::vec::Vec<u8> {
 }
 
 fn handle_config(st: &mut State, console: CapSlot, req: &[u8]) -> alloc::vec::Vec<u8> {
+    if st.recovery {
+        if let Some(rest) = strip_prefix(req, b"set ") {
+            let _ = rest;
+            return b"err: recovery mode is read-only".to_vec();
+        }
+    }
     if let Some(rest) = strip_prefix(req, b"set ") {
         // "set <k> <v>"
         let eq = match rest.iter().position(|&c| c == b' ') {
