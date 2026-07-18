@@ -12,6 +12,7 @@
 //!   LBA 1034         slot B header
 //!   LBA 1036..2059   slot B payload
 //!   LBA 3072..16383  audit log, append only, hash chained
+//!   LBA 16384..20479 app slots (8 x 256 KiB, in pairs)
 //!   LBA 20480..20735 where update packages get staged
 //!
 //! security stuff (dev setup only):
@@ -42,23 +43,33 @@ pub const AUDIT_START_LBA: u64 = 3072;
 
 pub const AUDIT_END_LBA: u64 = 16383;
 
+/// eight 256 KiB app slots. they come in pairs (0/1, 2/3, ...).
+pub const APP_START_LBA: u64 = 16384;
+pub const APP_SLOT_SECTORS: u64 = 512;
+pub const APP_SLOTS: usize = 8;
+
 pub const STAGING_LBA: u64 = 20480;
 
 pub const STAGING_SECTORS: u64 = 256;
 
 /// how many payload bytes fit in a slot
 pub const PAYLOAD_CAP: usize = 1000 * SECTOR;
+/// the first sector of an app slot is for its (mac'd) info
+pub const APP_PAYLOAD_CAP: usize = (APP_SLOT_SECTORS as usize - 1) * SECTOR;
 
 /// how many audit records
 pub const AUDIT_RECORDS: usize = (AUDIT_END_LBA - AUDIT_START_LBA) as usize;
 
 pub const SB_MAGIC: &[u8; 8] = b"RDBTVOL\x00";
-
 pub const CFG_MAGIC: &[u8; 8] = b"RDBTCFG\x00";
 
 pub const SLOT_MAGIC: &[u8; 8] = b"RDBTSLT\x00";
 
 pub const PKG_MAGIC: &[u8; 7] = b"RDBUPKG";
+
+pub const APP_MAGIC: &[u8; 8] = b"RDBTAPP\x00";
+
+pub const APP_PKG_MAGIC: &[u8; 8] = b"RDBAPKG\x00";
 
 pub const VOL_FORMAT_VERSION: u32 = 1;
 
@@ -382,6 +393,96 @@ pub fn parse_stage_package(buf: &[u8]) -> Option<(&[u8], [u8; 64])> {
     let mut sig = [0u8; 64];
     sig.copy_from_slice(&buf[PKG_SIG_OFF..PKG_SIG_OFF + 64]);
     Some((&buf[PKG_IMAGE_OFF..PKG_IMAGE_OFF + len], sig))
+}
+
+pub const APP_FORMAT_VERSION: u8 = 1;
+pub const APP_STATE_EMPTY: u8 = 0;
+
+pub const APP_STATE_VALID: u8 = 1;
+
+pub const APP_NAME_MAX: usize = 24;
+
+pub const APP_HDR_NAME_OFF: usize = 32;
+
+pub const APP_HDR_SHA_OFF: usize = 64;
+
+pub const APP_HDR_SIG_OFF: usize = 96;
+
+pub const APP_HDR_MAC_OFF: usize = 160;
+
+pub const APP_HDR_MAC_END: usize = 192;
+
+/// app package info sits at the start of the existing staging
+/// area. the payload comes right after and has to fit in that area.
+pub const APP_PKG_HEADER: usize = 192;
+
+pub const APP_STAGE_CAP: usize = STAGING_SECTORS as usize * SECTOR - APP_PKG_HEADER;
+
+/// the exact bytes that get signed for every app package
+/// names are zero padded.
+pub const APP_SIGN_BYTES: usize = 80;
+
+#[derive(Clone, Copy)]
+pub struct AppHeader {
+    pub slot: u8,
+    pub name: [u8; APP_NAME_MAX],
+    pub name_len: usize,
+    pub payload_len: usize,
+    pub version: u64,
+    pub payload_sha: [u8; 32],
+    pub signature: [u8; 64],
+}
+
+pub struct AppPackage<'a> {
+    pub name: [u8; APP_NAME_MAX],
+    pub name_len: usize,
+    pub payload: &'a [u8],
+    pub version: u64,
+    pub payload_sha: [u8; 32],
+    pub signature: [u8; 64],
+}
+
+pub fn app_slot_lba(slot: u8) -> Option<u64> {
+    if (slot as usize) < APP_SLOTS {
+        Some(APP_START_LBA + slot as u64 * APP_SLOT_SECTORS)
+    } else {
+        None
+    }
+}
+
+/// which pair `slot` is in. each pair holds the current and the next version
+/// of one app.
+pub fn app_peer_slot(slot: u8) -> Option<u8> {
+    if (slot as usize) < APP_SLOTS {
+        Some(slot ^ 1)
+    } else {
+        None
+    }
+}
+
+pub fn app_nonce(slot: u8, version: u64) -> [u8; 12] {
+    let mut n = [0u8; 12];
+    n[0] = b'A';
+    n[1] = slot;
+    n[2..10].copy_from_slice(&version.to_le_bytes());
+    n
+}
+
+pub fn app_signing_message(
+    name: &[u8],
+    version: u64,
+    payload_len: usize,
+    payload_sha: &[u8; 32],
+) -> [u8; APP_SIGN_BYTES] {
+    let mut out = [0u8; APP_SIGN_BYTES];
+    out[0..8].copy_from_slice(b"RDBAPPV1");
+    let n = name.len().min(APP_NAME_MAX);
+    out[8] = n as u8;
+    out[9..9 + n].copy_from_slice(&name[..n]);
+    out[33..41].copy_from_slice(&version.to_le_bytes());
+    out[41..45].copy_from_slice(&(payload_len as u32).to_le_bytes());
+    out[45..77].copy_from_slice(payload_sha);
+    out
 }
 
 pub const AUD_MAGIC: u32 = 0x31445541; // "AUD1" little endian
