@@ -29,25 +29,17 @@ pub const SECTOR: usize = 512;
 
 pub const SUPERBLOCK_LBA: u64 = 0;
 pub const CONFIG_LBA: u64 = 1;
-
 pub const SLOT_A_HDR_LBA: u64 = 2;
-
 pub const SLOT_A_PAYLOAD_LBA: u64 = 4;
-
 pub const SLOT_B_HDR_LBA: u64 = 1034;
-
 pub const SLOT_B_PAYLOAD_LBA: u64 = 1036;
-
 pub const AUDIT_START_LBA: u64 = 3072;
-
 pub const AUDIT_END_LBA: u64 = 16383;
-
 /// eight 256 KiB app slots. they come in pairs (0/1, 2/3, ...).
 pub const APP_START_LBA: u64 = 16384;
 pub const APP_SLOT_SECTORS: u64 = 512;
 pub const APP_SLOTS: usize = 8;
 pub const STAGING_LBA: u64 = 20480;
-
 pub const STAGING_SECTORS: u64 = 256;
 
 /// how many payload bytes fit in a slot
@@ -59,13 +51,9 @@ pub const AUDIT_RECORDS: usize = (AUDIT_END_LBA - AUDIT_START_LBA) as usize;
 
 pub const SB_MAGIC: &[u8; 8] = b"RDBTVOL\x00";
 pub const CFG_MAGIC: &[u8; 8] = b"RDBTCFG\x00";
-
 pub const SLOT_MAGIC: &[u8; 8] = b"RDBTSLT\x00";
-
 pub const PKG_MAGIC: &[u8; 7] = b"RDBUPKG";
-
 pub const APP_MAGIC: &[u8; 8] = b"RDBTAPP\x00";
-
 pub const APP_PKG_MAGIC: &[u8; 8] = b"RDBAPKG\x00";
 
 pub const VOL_FORMAT_VERSION: u32 = 1;
@@ -397,25 +385,17 @@ pub fn parse_stage_package(buf: &[u8]) -> Option<(&[u8], [u8; 64])> {
 
 pub const APP_FORMAT_VERSION: u8 = 1;
 pub const APP_STATE_EMPTY: u8 = 0;
-
 pub const APP_STATE_VALID: u8 = 1;
-
 pub const APP_NAME_MAX: usize = 24;
-
 pub const APP_HDR_NAME_OFF: usize = 32;
-
 pub const APP_HDR_SHA_OFF: usize = 64;
-
 pub const APP_HDR_SIG_OFF: usize = 96;
-
 pub const APP_HDR_MAC_OFF: usize = 160;
-
 pub const APP_HDR_MAC_END: usize = 192;
 
 /// app package info sits at the start of the existing staging
 /// area. the payload comes right after and has to fit in that area.
 pub const APP_PKG_HEADER: usize = 192;
-
 pub const APP_STAGE_CAP: usize = STAGING_SECTORS as usize * SECTOR - APP_PKG_HEADER;
 
 /// the exact bytes that get signed for every app package
@@ -559,11 +539,69 @@ pub fn parse_app_header(hdr: &[u8]) -> Option<AppHeader> {
     })
 }
 
+pub fn write_app_stage_package(
+    out: &mut [u8],
+    name: &[u8],
+    version: u64,
+    payload: &[u8],
+    signature: &[u8; 64],
+) -> Option<usize> {
+    if out.len() < APP_PKG_HEADER + payload.len()
+        || name.is_empty()
+        || name.len() > APP_NAME_MAX
+        || payload.is_empty()
+        || payload.len() > APP_STAGE_CAP
+    {
+        return None;
+    }
+    for b in out.iter_mut() {
+        *b = 0;
+    }
+    out[0..8].copy_from_slice(APP_PKG_MAGIC);
+    out[8] = APP_FORMAT_VERSION;
+    out[9] = name.len() as u8;
+    out[12..16].copy_from_slice(&(payload.len() as u32).to_le_bytes());
+    out[16..24].copy_from_slice(&version.to_le_bytes());
+    out[APP_HDR_NAME_OFF..APP_HDR_NAME_OFF + name.len()].copy_from_slice(name);
+    out[APP_HDR_SHA_OFF..APP_HDR_SHA_OFF + 32].copy_from_slice(&super::sha256::sha256(payload));
+    out[APP_HDR_SIG_OFF..APP_HDR_SIG_OFF + 64].copy_from_slice(signature);
+    out[APP_PKG_HEADER..APP_PKG_HEADER + payload.len()].copy_from_slice(payload);
+    Some(APP_PKG_HEADER + payload.len())
+}
+
+pub fn parse_app_stage_package(buf: &[u8]) -> Option<AppPackage<'_>> {
+    if buf.len() < APP_PKG_HEADER || &buf[0..8] != APP_PKG_MAGIC || buf[8] != APP_FORMAT_VERSION {
+        return None;
+    }
+    let name_len = buf[9] as usize;
+    let payload_len = u32::from_le_bytes(buf[12..16].try_into().ok()?) as usize;
+    if name_len == 0 || name_len > APP_NAME_MAX || payload_len == 0 || payload_len > APP_STAGE_CAP {
+        return None;
+    }
+    let end = APP_PKG_HEADER.checked_add(payload_len)?;
+    if end > buf.len() {
+        return None;
+    }
+    let mut name = [0u8; APP_NAME_MAX];
+    name.copy_from_slice(&buf[APP_HDR_NAME_OFF..APP_HDR_NAME_OFF + APP_NAME_MAX]);
+    let mut payload_sha = [0u8; 32];
+    payload_sha.copy_from_slice(&buf[APP_HDR_SHA_OFF..APP_HDR_SHA_OFF + 32]);
+    let mut signature = [0u8; 64];
+    signature.copy_from_slice(&buf[APP_HDR_SIG_OFF..APP_HDR_SIG_OFF + 64]);
+    Some(AppPackage {
+        name,
+        name_len,
+        payload: &buf[APP_PKG_HEADER..end],
+        version: u64::from_le_bytes(buf[16..24].try_into().ok()?),
+        payload_sha,
+        signature,
+    })
+}
+
 // ----------------------------------------------------------- audit log
 
 pub const AUD_MAGIC: u32 = 0x31445541; // "AUD1" little endian
 pub const AUD_DATA_MAX: usize = 424;
-
 pub const AUD_DIGEST_OFF: usize = 0x1E0;
 
 /// write one audit record. `prev` is the previous record's digest
