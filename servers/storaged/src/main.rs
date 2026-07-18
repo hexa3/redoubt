@@ -8,7 +8,7 @@ use redoubt_crypto::{ed25519, hmac, sha256};
 use redoubt_userlib::msg;
 use redoubt_userlib::{sys, CapSlot};
 
-// storaged: keeps the system config on the disk.
+// redoubt-storaged: keeps the config and everything on the disk.
 //
 // caps from initfs: slot 0 console, slot 1 query endpoint, slot 2 config
 // endpoint, slot 3 the disk (block cap, only if there is a disk)
@@ -498,6 +498,14 @@ fn audit_raw(st: &mut State, text: &[u8]) {
     }
 }
 
+fn persist_overrides(st: &mut State) -> bool {
+    let Some(cap) = st.block else { return false };
+    st.cfg_gen += 1;
+    let mut sec = [0u8; layout::SECTOR];
+    layout::write_config(&mut sec, st.cfg_gen, &st.overrides, &st.vol_key);
+    bw(cap, layout::CONFIG_LBA, 1, &sec)
+}
+
 fn slot_status_text(st: &State) -> alloc::vec::Vec<u8> {
     match (st.recovery, st.active) {
         (true, _) => b"recovery".to_vec(),
@@ -773,7 +781,49 @@ fn read_audit_record(st: &State, seq: u64) -> alloc::vec::Vec<u8> {
 }
 
 fn handle_config(st: &mut State, console: CapSlot, req: &[u8]) -> alloc::vec::Vec<u8> {
-    if req == b"begin-update" {
+    if let Some(rest) = strip_prefix(req, b"set ") {
+        // "set <k> <v>"
+        let eq = match rest.iter().position(|&c| c == b' ') {
+            Some(i) => i,
+            None => return b"err: usage set <k> <v>".to_vec(),
+        };
+        let key = trim(&rest[..eq]);
+        let value = trim(&rest[eq + 1..]);
+        if key.is_empty() || key.len() > 24 || value.len() > 24 {
+            return b"err: bounds".to_vec();
+        }
+        // rebuild the overrides text without this key, then add it
+        let mut text: alloc::vec::Vec<u8> = alloc::vec::Vec::new();
+        for line in st.overrides.split(|&b| b == b'\n') {
+            let l = trim(line);
+            if l.is_empty() {
+                continue;
+            }
+            if let Some(eq2) = l.iter().position(|&c| c == b'=') {
+                if &l[..eq2] == key {
+                    continue;
+                }
+            }
+            text.extend_from_slice(l);
+            text.push(b'\n');
+        }
+        text.extend_from_slice(key);
+        text.push(b'=');
+        text.extend_from_slice(value);
+        text.push(b'\n');
+        if text.len() > layout::CFG_TEXT_MAX {
+            return b"err: full".to_vec();
+        }
+        st.overrides = text;
+        if persist_overrides(st) {
+            let mut line: alloc::vec::Vec<u8> = b"cfg-set ".to_vec();
+            line.extend_from_slice(key);
+            audit_raw(st, &line);
+            b"ok".to_vec()
+        } else {
+            b"err: io".to_vec()
+        }
+    } else if req == b"begin-update" {
         run_update(st, console)
     } else {
         b"err: config?".to_vec()
