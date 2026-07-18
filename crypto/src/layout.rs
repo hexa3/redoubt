@@ -28,7 +28,6 @@
 pub const SECTOR: usize = 512;
 
 pub const SUPERBLOCK_LBA: u64 = 0;
-
 pub const CONFIG_LBA: u64 = 1;
 
 pub const SLOT_A_HDR_LBA: u64 = 2;
@@ -47,7 +46,6 @@ pub const AUDIT_END_LBA: u64 = 16383;
 pub const APP_START_LBA: u64 = 16384;
 pub const APP_SLOT_SECTORS: u64 = 512;
 pub const APP_SLOTS: usize = 8;
-
 pub const STAGING_LBA: u64 = 20480;
 
 pub const STAGING_SECTORS: u64 = 256;
@@ -56,7 +54,6 @@ pub const STAGING_SECTORS: u64 = 256;
 pub const PAYLOAD_CAP: usize = 1000 * SECTOR;
 /// the first sector of an app slot is for its (mac'd) info
 pub const APP_PAYLOAD_CAP: usize = (APP_SLOT_SECTORS as usize - 1) * SECTOR;
-
 /// how many audit records
 pub const AUDIT_RECORDS: usize = (AUDIT_END_LBA - AUDIT_START_LBA) as usize;
 
@@ -230,9 +227,7 @@ pub fn config_mac(key: &[u8; 32], sec: &[u8]) -> [u8; 32] {
 // ------------------------------------------------------------------ slots
 
 pub const SLOT_STATE_EMPTY: u8 = 0;
-
 pub const SLOT_STATE_VALID: u8 = 1;
-
 pub const SLOT_STATE_BAD: u8 = 2;
 
 pub const HDR_SIG_OFF: usize = 0x40;
@@ -314,9 +309,7 @@ pub fn slot_mac_ok(key: &[u8; 32], hdr: &[u8], ciphertext: &[u8]) -> bool {
 
 pub const PKG_IMAGE_OFF: usize = 0x80;
 pub const PKG_LEN_OFF: usize = 0x10;
-
 pub const PKG_SHA_OFF: usize = 0x18;
-
 pub const PKG_SIG_OFF: usize = 0x38; // ed25519 over the image bytes
 
 /// full slot image size in bytes (header + gap sector + payload)
@@ -357,7 +350,6 @@ pub fn build_slot_image(
 }
 
 use alloc::vec::Vec;
-
 extern crate alloc;
 
 fn xor_in_place(key: &[u8; 32], nonce: &[u8; 12], data: &mut [u8]) {
@@ -394,6 +386,14 @@ pub fn parse_stage_package(buf: &[u8]) -> Option<(&[u8], [u8; 64])> {
     sig.copy_from_slice(&buf[PKG_SIG_OFF..PKG_SIG_OFF + 64]);
     Some((&buf[PKG_IMAGE_OFF..PKG_IMAGE_OFF + len], sig))
 }
+
+// ------------------------------------------------------- apps / app store
+//
+// apps are kept separate from system updates and have their own signed
+// packages. a package signs its name, version, length and payload digest,
+// storaged checks it, encrypts it into the free slot of the app's pair, and
+// writes its header last. the old version still works if the power dies in
+// the middle of installing.
 
 pub const APP_FORMAT_VERSION: u8 = 1;
 pub const APP_STATE_EMPTY: u8 = 0;
@@ -485,8 +485,83 @@ pub fn app_signing_message(
     out
 }
 
-pub const AUD_MAGIC: u32 = 0x31445541; // "AUD1" little endian
+pub fn app_header_mac(key: &[u8; 32], hdr: &[u8], ciphertext: &[u8]) -> [u8; 32] {
+    let mut h = super::hmac::HmacSha256::new(key);
+    h.update(&hdr[..APP_HDR_MAC_OFF]);
+    h.update(ciphertext);
+    h.finalize()
+}
 
+pub fn app_header_mac_ok(key: &[u8; 32], hdr: &[u8], ciphertext: &[u8]) -> bool {
+    let expect = app_header_mac(key, hdr, ciphertext);
+    constant_time_eq(&expect, &hdr[APP_HDR_MAC_OFF..APP_HDR_MAC_END])
+}
+
+pub fn write_app_header(
+    hdr: &mut [u8],
+    slot: u8,
+    name: &[u8],
+    version: u64,
+    payload: &[u8],
+    signature: &[u8; 64],
+) -> bool {
+    if hdr.len() < SECTOR
+        || (slot as usize) >= APP_SLOTS
+        || name.is_empty()
+        || name.len() > APP_NAME_MAX
+        || payload.len() > APP_PAYLOAD_CAP
+    {
+        return false;
+    }
+    for b in hdr.iter_mut() {
+        *b = 0;
+    }
+    hdr[0..8].copy_from_slice(APP_MAGIC);
+    hdr[8] = APP_FORMAT_VERSION;
+    hdr[9] = APP_STATE_VALID;
+    hdr[10] = slot;
+    hdr[11] = name.len() as u8;
+    hdr[12..16].copy_from_slice(&(payload.len() as u32).to_le_bytes());
+    hdr[16..24].copy_from_slice(&version.to_le_bytes());
+    hdr[APP_HDR_NAME_OFF..APP_HDR_NAME_OFF + name.len()].copy_from_slice(name);
+    hdr[APP_HDR_SHA_OFF..APP_HDR_SHA_OFF + 32].copy_from_slice(&super::sha256::sha256(payload));
+    hdr[APP_HDR_SIG_OFF..APP_HDR_SIG_OFF + 64].copy_from_slice(signature);
+    true
+}
+
+pub fn parse_app_header(hdr: &[u8]) -> Option<AppHeader> {
+    if hdr.len() < SECTOR || &hdr[0..8] != APP_MAGIC || hdr[8] != APP_FORMAT_VERSION {
+        return None;
+    }
+    if hdr[9] != APP_STATE_VALID || (hdr[10] as usize) >= APP_SLOTS {
+        return None;
+    }
+    let name_len = hdr[11] as usize;
+    let payload_len = u32::from_le_bytes(hdr[12..16].try_into().ok()?) as usize;
+    if name_len == 0 || name_len > APP_NAME_MAX || payload_len == 0 || payload_len > APP_PAYLOAD_CAP
+    {
+        return None;
+    }
+    let mut name = [0u8; APP_NAME_MAX];
+    name.copy_from_slice(&hdr[APP_HDR_NAME_OFF..APP_HDR_NAME_OFF + APP_NAME_MAX]);
+    let mut payload_sha = [0u8; 32];
+    payload_sha.copy_from_slice(&hdr[APP_HDR_SHA_OFF..APP_HDR_SHA_OFF + 32]);
+    let mut signature = [0u8; 64];
+    signature.copy_from_slice(&hdr[APP_HDR_SIG_OFF..APP_HDR_SIG_OFF + 64]);
+    Some(AppHeader {
+        slot: hdr[10],
+        name,
+        name_len,
+        payload_len,
+        version: u64::from_le_bytes(hdr[16..24].try_into().ok()?),
+        payload_sha,
+        signature,
+    })
+}
+
+// ----------------------------------------------------------- audit log
+
+pub const AUD_MAGIC: u32 = 0x31445541; // "AUD1" little endian
 pub const AUD_DATA_MAX: usize = 424;
 
 pub const AUD_DIGEST_OFF: usize = 0x1E0;
