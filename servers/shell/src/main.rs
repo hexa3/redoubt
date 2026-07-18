@@ -79,6 +79,7 @@ fn execute(
         b"start" | b"stop" | b"restart" => svc_action(console, sup, cmd, rest),
         b"update" => call_print(console, sup, b"update"),
         b"slot" => call_print(console, query, b"slot"),
+        b"recovery" => recovery_cmd(console, query, sup, rest),
         b"get" => {
             let mut req: alloc::vec::Vec<u8> = b"get ".to_vec();
             req.extend_from_slice(rest);
@@ -125,6 +126,7 @@ fn help(console: &Console) -> bool {
         b"  start|stop|restart <name>",
         b"  update           apply staged update",
         b"  slot             active system slot",
+        b"  recovery status|select <a|b> confirm",
         b"  get <key>        read configuration",
         b"  audit [count]    recent audit records",
         b"  uptime, stats, reboot",
@@ -137,6 +139,34 @@ fn help(console: &Console) -> bool {
         }
     }
     true
+}
+
+/// recovery mode can do very little on purpose: it can look at both slots and
+/// pick a slot that storaged checks again by itself. picking one is
+/// saved in the superblock and happens after a reboot.
+fn recovery_cmd(console: &Console, query: &CapSlot, sup: &CapSlot, rest: &[u8]) -> bool {
+    match rest {
+        b"status" => {
+            call_print(console, query, b"slot")
+                && call_print(console, query, b"slot-a")
+                && call_print(console, query, b"slot-b")
+        }
+        _ => {
+            let (verb, tail) = split_cmd(rest);
+            if verb != b"select" {
+                return console.print(b"usage: recovery status|select <a|b> confirm\n");
+            }
+            let (slot, confirmation) = split_cmd(tail);
+            if slot != b"a" && slot != b"b" {
+                return console.print(b"usage: recovery select <a|b> confirm\n");
+            }
+            let mut req = b"select-slot ".to_vec();
+            req.extend_from_slice(slot);
+            req.push(b' ');
+            req.extend_from_slice(confirmation);
+            call_print(console, sup, &req)
+        }
+    }
 }
 
 fn call_print(console: &Console, ep: &CapSlot, req: &[u8]) -> bool {
