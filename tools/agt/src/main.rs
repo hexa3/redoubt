@@ -4,6 +4,7 @@
 //!   keygen   - make an ed25519 dev signing pair
 //!   mkvol    - make/format the volume (store.img)
 //!   updpack  - build, sign, and stage an update package into a volume
+//!   apppack  - sign and stage an app package
 //!   inspect  - print volume/slot/audit state
 //!
 //! real signing keys should come from outside the repo, the dev pair under
@@ -22,6 +23,7 @@ fn main() {
         Some("keygen") => cmd_keygen(&args[2..]),
         Some("mkvol") => cmd_mkvol(&args[2..]),
         Some("updpack") => cmd_updpack(&args[2..]),
+        Some("apppack") => cmd_apppack(&args[2..]),
         Some("inspect") => cmd_inspect(&args[2..]),
         _ => usage(),
     };
@@ -36,6 +38,7 @@ fn usage() -> Result<(), String> {
         "usage:\n  redoubt-tools keygen --out <prefix>\n  \
          redoubt-tools mkvol --image <img> [--size-mb N] --key <prefix>\n  \
          redoubt-tools updpack --image <img> --payload <file> --gen N --key <prefix> [--corrupt]\n  \
+         redoubt-tools apppack --image <img> --elf <file> --name <id> --version N --key <prefix> [--corrupt]\n  \
          redoubt-tools inspect --image <img>"
     );
     Ok(())
@@ -340,6 +343,68 @@ fn cmd_updpack(args: &[String]) -> Result<(), String> {
         println!("staged CORRUPTED package gen {gen} ({sha_hex}) - device must reject");
     } else {
         println!("staged package gen {gen}");
+    }
+    Ok(())
+}
+
+/// build and stage a signed app package. the device checks the
+/// signature before it writes anything to an app slot, the package
+/// itself is plaintext on purpose.
+fn cmd_apppack(args: &[String]) -> Result<(), String> {
+    let image = arg_of(args, "--image").ok_or("apppack needs --image")?;
+    let elf_path = arg_of(args, "--elf").ok_or("apppack needs --elf <file>")?;
+    let name = arg_of(args, "--name").ok_or("apppack needs --name <id>")?;
+    let version: u64 = arg_of(args, "--version")
+        .ok_or("apppack needs --version N")?
+        .parse()
+        .map_err(|_| "bad --version")?;
+    let key_prefix = arg_of(args, "--key").unwrap_or_else(|| "keys/dev/redoubt".into());
+    let corrupt = flag_present(args, "--corrupt");
+
+    let payload = std::fs::read(&elf_path).map_err(|e| format!("{elf_path}: {e}"))?;
+    if payload.is_empty() || payload.len() > layout::APP_STAGE_CAP {
+        return Err(format!(
+            "application is {} bytes; staging capacity is {} bytes",
+            payload.len(),
+            layout::APP_STAGE_CAP
+        ));
+    }
+
+    let seed = load_key(&key_prefix)?;
+    let digest = sha256::sha256(&payload);
+    let signing = layout::app_signing_message(name.as_bytes(), version, payload.len(), &digest);
+    let signature = ed25519::sign(&seed, &signing);
+    let mut package = vec![0u8; layout::APP_PKG_HEADER + payload.len()];
+    let total = layout::write_app_stage_package(
+        &mut package,
+        name.as_bytes(),
+        version,
+        &payload,
+        &signature,
+    )
+    .ok_or("could not encode app package")?;
+    if corrupt {
+        package[layout::APP_PKG_HEADER] ^= 0x20;
+    }
+    package.resize(
+        (total + layout::SECTOR - 1) / layout::SECTOR * layout::SECTOR,
+        0,
+    );
+
+    let mut vol = Volume::open(Path::new(&image))?;
+    let mut sb = [0u8; layout::SECTOR];
+    vol.read_lba(layout::SUPERBLOCK_LBA, 1, &mut sb)?;
+    if layout::parse_superblock(&sb).is_none() {
+        return Err("not a formatted redoubt volume".into());
+    }
+    vol.write_lba(layout::STAGING_LBA, &package)?;
+    vol.flush()?;
+
+    let sha_hex = hex_encode(&digest);
+    if corrupt {
+        println!("staged CORRUPTED app '{name}' v{version} ({sha_hex}) - device must reject");
+    } else {
+        println!("staged app '{name}' v{version}");
     }
     Ok(())
 }
