@@ -241,7 +241,7 @@ fn main() -> ! {
     };
     say(b"initfs: supervisor launched\n");
 
-
+    // shell
     match redoubt_userlib::spawn(
         SHELL_ELF,
         &[
@@ -392,6 +392,7 @@ fn run_program(name: &[u8], console: CapSlot) -> alloc::vec::Vec<u8> {
     }
 }
 
+// -------------------------------------------------------- installed programs
 
 /// installed apps live in storaged's encrypted paired slots. initfs puts
 /// the elf back together, hashes it, and checks the package signature with
@@ -400,7 +401,7 @@ fn run_installed_app(name: &[u8], console: CapSlot, info: CapSlot) -> alloc::vec
     if name.is_empty() || name.len() > redoubt_crypto::layout::APP_NAME_MAX {
         return b"err: invalid app".to_vec();
     }
-    let (len, _version) = match app_info(info, name) {
+    let (len, version) = match app_info(info, name) {
         Some(v) => v,
         None => return b"err: no verified app".to_vec(),
     };
@@ -412,6 +413,14 @@ fn run_installed_app(name: &[u8], console: CapSlot, info: CapSlot) -> alloc::vec
         }
         None => return b"err: app metadata".to_vec(),
     };
+    let mut sig = [0u8; 64];
+    for off in [0usize, 40usize] {
+        let want = if off == 0 { 40 } else { 24 };
+        let Some(bytes) = app_fixed(info, b"as ", name, off, want) else {
+            return b"err: app signature".to_vec();
+        };
+        sig[off..off + want].copy_from_slice(&bytes[..want]);
+    }
     let mut elf = alloc::vec::Vec::with_capacity(len);
     while elf.len() < len {
         let mut req: alloc::vec::Vec<u8> = b"ac ".to_vec();
@@ -429,6 +438,10 @@ fn run_installed_app(name: &[u8], console: CapSlot, info: CapSlot) -> alloc::vec
     }
     if sha256::sha256(&elf) != digest {
         return b"err: app digest".to_vec();
+    }
+    let signed = redoubt_crypto::layout::app_signing_message(name, version, len, &digest);
+    if ed25519::verify(&pinned_pubkey(), &signed, &sig) != Ok(()) {
+        return b"err: app signature".to_vec();
     }
     match redoubt_userlib::spawn(&elf, &[(console, redoubt_userlib::R_WRITE)]) {
         Ok(tid) => match redoubt_userlib::wait_for(tid) {
