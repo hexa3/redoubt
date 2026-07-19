@@ -200,7 +200,7 @@ fn apps_cmd(console: &Console, query: &CapSlot) -> bool {
 
 fn app_cmd(
     console: &Console,
-    _initfs: &CapSlot,
+    initfs: &CapSlot,
     query: &CapSlot,
     sup: &CapSlot,
     rest: &[u8],
@@ -209,6 +209,11 @@ fn app_cmd(
     match verb {
         b"list" => apps_cmd(console, query),
         b"install" if name.is_empty() => call_print(console, sup, b"install-app"),
+        b"run" if !name.is_empty() => {
+            let mut req: alloc::vec::Vec<u8> = b"app ".to_vec();
+            req.extend_from_slice(name);
+            call_print(console, initfs, &req)
+        }
         _ => console.print(b"?\n"),
     }
 }

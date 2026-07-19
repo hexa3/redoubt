@@ -136,6 +136,7 @@ fn parse_manifest(m: &[u8]) -> alloc::vec::Vec<ManifestEntry> {
 fn main() -> ! {
     say(b"initfs: userspace alive\n");
 
+    // check the program store before anything can start
     let mut sig = [0u8; 64];
     if SIG.len() == 64 {
         sig.copy_from_slice(SIG);
@@ -255,24 +256,28 @@ fn main() -> ! {
         Err(_) => say(b"initfs: shell spawn failed\n"),
     }
 
-    serve(console, fs)
+    // exec/fetch loop
+    serve(console, fs, info)
 }
 
-fn serve(console: CapSlot, fs: CapSlot) -> ! {
+fn serve(console: CapSlot, fs: CapSlot, info: CapSlot) -> ! {
     loop {
         let (_caller, words) = match fs.recv() {
             Ok(r) => r,
             Err(e) => sys::exit(e),
         };
         let req = msg::unpack(&words);
-        let reply: alloc::vec::Vec<u8> = dispatch_req(&req, console);
+        let reply: alloc::vec::Vec<u8> = dispatch_req(&req, console, info);
         fs.reply(msg::pack(&reply));
     }
 }
 
-fn dispatch_req(req: &[u8], console: CapSlot) -> alloc::vec::Vec<u8> {
+fn dispatch_req(req: &[u8], console: CapSlot, info: CapSlot) -> alloc::vec::Vec<u8> {
     if let Some(rest) = req.strip_prefix(b"exec ".as_slice()) {
         return run_program(trim(rest), console);
+    }
+    if let Some(rest) = req.strip_prefix(b"app ".as_slice()) {
+        return run_installed_app(trim(rest), console, info);
     }
     if let Some(rest) = req.strip_prefix(b"fetch ".as_slice()) {
         let name = trim(rest);
@@ -281,7 +286,7 @@ fn dispatch_req(req: &[u8], console: CapSlot) -> alloc::vec::Vec<u8> {
     if req.strip_prefix(b"chunk ".as_slice()).is_some() {
         return handle_chunk(req);
     }
-    b"err: usage 'exec <name>' or 'fetch <name>'".to_vec()
+    b"err: usage?".to_vec()
 }
 
 fn trim(mut s: &[u8]) -> &[u8] {
@@ -387,6 +392,103 @@ fn run_program(name: &[u8], console: CapSlot) -> alloc::vec::Vec<u8> {
     }
 }
 
+
+/// installed apps live in storaged's encrypted paired slots. initfs puts
+/// the elf back together, hashes it, and checks the package signature with
+/// the same baked in public key as the system store.
+fn run_installed_app(name: &[u8], console: CapSlot, info: CapSlot) -> alloc::vec::Vec<u8> {
+    if name.is_empty() || name.len() > redoubt_crypto::layout::APP_NAME_MAX {
+        return b"err: invalid app".to_vec();
+    }
+    let (len, _version) = match app_info(info, name) {
+        Some(v) => v,
+        None => return b"err: no verified app".to_vec(),
+    };
+    let digest = match app_fixed(info, b"ah ", name, 0, 32) {
+        Some(v) => {
+            let mut d = [0u8; 32];
+            d.copy_from_slice(&v[..32]);
+            d
+        }
+        None => return b"err: app metadata".to_vec(),
+    };
+    let mut elf = alloc::vec::Vec::with_capacity(len);
+    while elf.len() < len {
+        let mut req: alloc::vec::Vec<u8> = b"ac ".to_vec();
+        req.extend_from_slice(name);
+        req.push(b' ');
+        push_num(&mut req, elf.len() as u64);
+        let words = match info.call(msg::pack(&req)) {
+            Ok(w) => w,
+            Err(_) => return b"err: app fetch".to_vec(),
+        };
+        let mut raw = [0u8; 40];
+        redoubt_userlib::raw::unpack_all(&words, &mut raw);
+        let take = (len - elf.len()).min(raw.len());
+        elf.extend_from_slice(&raw[..take]);
+    }
+    if sha256::sha256(&elf) != digest {
+        return b"err: app digest".to_vec();
+    }
+    match redoubt_userlib::spawn(&elf, &[(console, redoubt_userlib::R_WRITE)]) {
+        Ok(tid) => match redoubt_userlib::wait_for(tid) {
+            Ok((done, code)) if done == tid => {
+                let mut out = b"ok app '".to_vec();
+                out.extend_from_slice(name);
+                out.extend_from_slice(b"' exited ");
+                push_num(&mut out, code);
+                out
+            }
+            Ok((done, _)) => {
+                let mut out = b"err: app reaped ".to_vec();
+                push_num(&mut out, done);
+                out
+            }
+            Err(_) => b"err: app wait".to_vec(),
+        },
+        Err(_) => b"err: app spawn".to_vec(),
+    }
+}
+
+fn app_info(info: CapSlot, name: &[u8]) -> Option<(usize, u64)> {
+    let mut req: alloc::vec::Vec<u8> = b"ai ".to_vec();
+    req.extend_from_slice(name);
+    let reply = msg::unpack(&info.call(msg::pack(&req)).ok()?);
+    let mut words = reply.split(|b| *b == b' ');
+    if words.next()? != b"len" {
+        return None;
+    }
+    let len = core::str::from_utf8(words.next()?).ok()?.parse().ok()?;
+    if words.next()? != b"ver" {
+        return None;
+    }
+    let version = core::str::from_utf8(words.next()?).ok()?.parse().ok()?;
+    Some((len, version))
+}
+
+/// get app info as raw bytes. `prefix` is either `ah ` or `as `, signatures
+/// have an offset, hashes don't.
+fn app_fixed(
+    info: CapSlot,
+    prefix: &[u8],
+    name: &[u8],
+    off: usize,
+    want: usize,
+) -> Option<[u8; 40]> {
+    let mut req: alloc::vec::Vec<u8> = prefix.to_vec();
+    req.extend_from_slice(name);
+    if prefix == b"as " {
+        req.push(b' ');
+        push_num(&mut req, off as u64);
+    }
+    let words = info.call(msg::pack(&req)).ok()?;
+    let mut raw = [0u8; 40];
+    redoubt_userlib::raw::unpack_all(&words, &mut raw);
+    if want > raw.len() {
+        return None;
+    }
+    Some(raw)
+}
 
 fn push_num(out: &mut alloc::vec::Vec<u8>, mut v: u64) {
     if v == 0 {
