@@ -993,6 +993,8 @@ fn select_verified_slot(st: &mut State, target: layout::SlotId) -> alloc::vec::V
     out
 }
 
+// --------------------------------------------------------- updates
+
 /// begin-update: check + apply the staged package into the inactive slot,
 /// then commit only after checking it again by itself. the update agent is a
 /// separate process that can only read the staging area and write the
@@ -1150,12 +1152,15 @@ fn serve(
     // wait to ~1s.
     const SLICE_TICKS: u64 = 100;
     loop {
-        let config_deadline = redoubt_userlib::ticks() + SLICE_TICKS;
+        // after answering a query, give the config endpoint one tick before
+        // going back to queued queries.
+        let mut config_deadline = redoubt_userlib::ticks() + SLICE_TICKS;
         match query.recv_until(redoubt_userlib::ticks() + SLICE_TICKS) {
             Ok((_, words)) => {
                 let req = msg::unpack(&words);
                 let reply = handle_query(&mut st, console, &req);
                 query.reply(msg::pack(&reply));
+                config_deadline = redoubt_userlib::ticks();
             }
             Err(10) => {} // E_TIMEDOUT: nothing queued, go to the next one
             Err(e) => sys::exit(e),
