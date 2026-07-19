@@ -562,6 +562,33 @@ fn load_apps(st: &mut State, cap: CapSlot) {
     }
 }
 
+fn app_unique_count(st: &State) -> usize {
+    let mut count = 0usize;
+    for i in 0..st.apps.len() {
+        if !st.apps[..i]
+            .iter()
+            .any(|old| same_app_name(old, &st.apps[i].name[..st.apps[i].name_len]))
+        {
+            count += 1;
+        }
+    }
+    count
+}
+
+fn app_at_index(st: &State, want: usize) -> Option<AppEntry> {
+    let mut seen = 0usize;
+    for entry in st.apps.iter().copied() {
+        if best_app(st, &entry.name[..entry.name_len]).map(|best| best.slot) != Some(entry.slot) {
+            continue;
+        }
+        if seen == want {
+            return Some(entry);
+        }
+        seen += 1;
+    }
+    None
+}
+
 fn zero_header(cap: CapSlot, slot: layout::SlotId) {
     let zeros = [0u8; layout::SECTOR];
     bw(cap, slot.hdr_lba(), 1, &zeros);
@@ -856,6 +883,8 @@ fn fmt_err(prefix: &[u8], errno: u64) -> alloc::vec::Vec<u8> {
     v
 }
 
+// ------------------------------------------------------------ serve loop
+
 fn serve(
     mut st: State,
     console: CapSlot,
@@ -947,6 +976,24 @@ fn handle_query(st: &mut State, console: CapSlot, req: &[u8]) -> alloc::vec::Vec
             .and_then(|s| s.parse().ok())
             .unwrap_or(u64::MAX);
         read_audit_record(st, want)
+    } else if req == b"app-count" {
+        let mut out = alloc::vec::Vec::new();
+        push_num(&mut out, app_unique_count(st) as u64);
+        out
+    } else if let Some(rest) = strip_prefix(req, b"app-list ") {
+        let idx = core::str::from_utf8(trim(rest))
+            .ok()
+            .and_then(|s| s.parse::<usize>().ok())
+            .unwrap_or(usize::MAX);
+        match app_at_index(st, idx) {
+            Some(app) => {
+                let mut out = app.name[..app.name_len].to_vec();
+                out.push(b' ');
+                push_num(&mut out, app.version);
+                out
+            }
+            None => b"err: range".to_vec(),
+        }
     } else {
         let _ = console;
         b"err: query?".to_vec()

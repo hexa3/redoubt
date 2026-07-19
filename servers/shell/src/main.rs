@@ -78,6 +78,7 @@ fn execute(
         b"services" => services_cmd(console, sup),
         b"start" | b"stop" | b"restart" => svc_action(console, sup, cmd, rest),
         b"update" => call_print(console, sup, b"update"),
+        b"apps" => apps_cmd(console, query),
         b"slot" => call_print(console, query, b"slot"),
         b"recovery" => recovery_cmd(console, query, sup, rest),
         b"get" => {
@@ -125,6 +126,7 @@ fn help(console: &Console) -> bool {
         b"  services         list supervised services",
         b"  start|stop|restart <name>",
         b"  update           apply staged update",
+        b"  apps             list installed apps",
         b"  slot             active system slot",
         b"  recovery status|select <a|b> confirm",
         b"  get <key>        read configuration",
@@ -167,6 +169,31 @@ fn recovery_cmd(console: &Console, query: &CapSlot, sup: &CapSlot, rest: &[u8]) 
             call_print(console, sup, &req)
         }
     }
+}
+
+fn apps_cmd(console: &Console, query: &CapSlot) -> bool {
+    let count = match query.call(msg::pack(b"app-count")) {
+        Ok(w) => core::str::from_utf8(&msg::unpack(&w))
+            .ok()
+            .and_then(|s| s.trim().parse::<usize>().ok())
+            .unwrap_or(0),
+        Err(e) => return err_print(console, b"apps failed", e),
+    };
+    for i in 0..count {
+        let mut req: alloc::vec::Vec<u8> = b"app-list ".to_vec();
+        push_num(&mut req, i as u64);
+        match query.call(msg::pack(&req)) {
+            Ok(w) => {
+                let mut out = msg::unpack(&w);
+                out.push(b'\n');
+                if !console.print(&out) {
+                    return false;
+                }
+            }
+            Err(e) => return err_print(console, b"apps failed", e),
+        }
+    }
+    true
 }
 
 fn call_print(console: &Console, ep: &CapSlot, req: &[u8]) -> bool {
