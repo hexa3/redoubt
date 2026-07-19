@@ -818,6 +818,31 @@ fn install_app(st: &mut State, console: CapSlot) -> alloc::vec::Vec<u8> {
     b"ok installed".to_vec()
 }
 
+fn remove_app(st: &mut State, name: &[u8]) -> alloc::vec::Vec<u8> {
+    let Some(cap) = st.block else {
+        return b"err: no volume".to_vec();
+    };
+    let mut removed = false;
+    let zeros = [0u8; layout::SECTOR];
+    for entry in st.apps.iter().copied().filter(|a| same_app_name(a, name)) {
+        if let Some(lba) = layout::app_slot_lba(entry.slot) {
+            if !bw(cap, lba, 1, &zeros) {
+                return b"err: app io".to_vec();
+            }
+            removed = true;
+        }
+    }
+    if !removed {
+        return b"err: no app".to_vec();
+    }
+    st.apps.retain(|a| !same_app_name(a, name));
+    st.cached_app = None;
+    let mut audit = b"app-remove ".to_vec();
+    audit.extend_from_slice(name);
+    audit_raw(st, &audit);
+    b"ok removed".to_vec()
+}
+
 fn zero_header(cap: CapSlot, slot: layout::SlotId) {
     let zeros = [0u8; layout::SECTOR];
     bw(cap, slot.hdr_lba(), 1, &zeros);
@@ -1330,6 +1355,8 @@ fn handle_config(st: &mut State, console: CapSlot, req: &[u8]) -> alloc::vec::Ve
         select_verified_slot(st, layout::SlotId::B)
     } else if req == b"install-app" {
         install_app(st, console)
+    } else if let Some(name) = strip_prefix(req, b"remove-app ") {
+        remove_app(st, trim(name))
     } else {
         b"err: config?".to_vec()
     }

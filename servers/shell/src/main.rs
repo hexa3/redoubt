@@ -6,7 +6,18 @@ extern crate alloc;
 use redoubt_userlib::msg;
 use redoubt_userlib::{sys, CapSlot};
 
-// shell: reads lines from the console and runs commands
+// redoubt-shell: the shell, what you type commands into.
+//
+// initfs spawns it with slot 0 = console (write only), slot 1 = initfs
+// endpoint (exec), slot 2 = query endpoint (storage reads), slot 3 = sup
+// endpoint (supd control), and slot 4 = stdin (call only). everything
+// typed on the keyboard goes:
+// IRQ1 -> kernel decode -> console line editor -> this loop. every command
+// tests out the ipc + capability stuff.
+//
+// commands: help, echo, hello, exec, services, start/stop/restart,
+// update, app install/list/run/remove, slot, get, audit, uptime, stats,
+// reboot.
 
 const SOH: u8 = 0x01;
 
@@ -213,6 +224,11 @@ fn app_cmd(
             let mut req: alloc::vec::Vec<u8> = b"app ".to_vec();
             req.extend_from_slice(name);
             call_print(console, initfs, &req)
+        }
+        b"remove" if !name.is_empty() => {
+            let mut req: alloc::vec::Vec<u8> = b"remove-app ".to_vec();
+            req.extend_from_slice(name);
+            call_print(console, sup, &req)
         }
         _ => console.print(b"?\n"),
     }
