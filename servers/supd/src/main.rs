@@ -8,8 +8,17 @@ use redoubt_userlib::{sys, CapSlot};
 
 // redoubt-supd: the supervisor.
 //
-// caps from initfs: slot 0 console, slot 1 initfs (fetch), slot 2 query,
-// slot 3 config, slot 4 sup endpoint (served here)
+// reads the service list from storaged, spawns every
+// autostart service as its own child (getting the program bytes from initfs's
+// checked store), and keeps them alive: when one exits it restarts with
+// exponential backoff, crash loops get noticed, and stop/start
+// available from the shell.
+//
+// caps initfs gives us: the console in slot 0 (w|g, services get a w only
+// copy), initfs in slot 1 to fetch program bytes, query in slot 2 for the
+// roster and audit log writes, config in slot 3 to start updates, and our
+// own sup endpoint in slot 4 (r|w), where the shell asks for status,
+// restart/stop/start, update and app install/remove.
 
 const MAX_SERVICES: usize = 6;
 const BASE_BACKOFF_TICKS: u64 = 20;
@@ -383,7 +392,7 @@ fn handle_op(
             Err(_) => return b"err: storage".to_vec(),
         }
     }
-    if req.strip_prefix(b"select-slot ").is_some() {
+    if req == b"install-app" || req.strip_prefix(b"select-slot ").is_some() {
         match config.call(msg::pack(req)) {
             Ok(w) => return msg::unpack(&w),
             Err(_) => return b"err: storage".to_vec(),
