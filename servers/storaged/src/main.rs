@@ -466,6 +466,8 @@ fn validate_and_load(
     Some((len, hdr.generation))
 }
 
+// --------------------------------------------------------- app store
+
 fn app_name_valid(name: &[u8]) -> bool {
     !name.is_empty()
         && name.len() <= layout::APP_NAME_MAX
@@ -599,6 +601,79 @@ fn app_at_index(st: &State, want: usize) -> Option<AppEntry> {
         seen += 1;
     }
     None
+}
+
+fn cache_app(st: &mut State, name: &[u8]) -> Option<AppEntry> {
+    let entry = best_app(st, name)?;
+    if st
+        .cached_app
+        .map(|cached| cached.slot == entry.slot && cached.version == entry.version)
+        != Some(true)
+    {
+        let cap = st.block?;
+        let loaded = validate_and_load_app(cap, &st.vol_key, entry.slot, &st.pubkey, workspace())?;
+        if loaded.version != entry.version || loaded.payload_sha != entry.payload_sha {
+            return None;
+        }
+        st.cached_app = Some(loaded);
+    }
+    st.cached_app
+}
+
+fn parse_app_chunk_req(rest: &[u8]) -> Option<(&[u8], usize)> {
+    let split = rest.iter().rposition(|b| *b == b' ')?;
+    let name = trim(&rest[..split]);
+    let off = core::str::from_utf8(trim(&rest[split + 1..]))
+        .ok()?
+        .parse::<usize>()
+        .ok()?;
+    Some((name, off))
+}
+
+fn app_info(st: &mut State, name: &[u8]) -> alloc::vec::Vec<u8> {
+    match cache_app(st, name) {
+        Some(entry) => {
+            let mut out = b"len ".to_vec();
+            push_num(&mut out, entry.payload_len as u64);
+            out.extend_from_slice(b" ver ");
+            push_num(&mut out, entry.version);
+            out
+        }
+        None => b"err: no app".to_vec(),
+    }
+}
+
+fn app_hash(st: &State, name: &[u8]) -> alloc::vec::Vec<u8> {
+    match best_app(st, name) {
+        Some(entry) => entry.payload_sha.to_vec(),
+        None => b"err: no app".to_vec(),
+    }
+}
+
+fn app_sig(st: &State, name: &[u8], off: usize) -> alloc::vec::Vec<u8> {
+    let Some(entry) = best_app(st, name) else {
+        return b"err: no app".to_vec();
+    };
+    if off >= entry.signature.len() {
+        return alloc::vec::Vec::new();
+    }
+    let mut out = [0u8; 40];
+    let take = (entry.signature.len() - off).min(out.len());
+    out[..take].copy_from_slice(&entry.signature[off..off + take]);
+    out.to_vec()
+}
+
+fn app_chunk(st: &mut State, name: &[u8], off: usize) -> alloc::vec::Vec<u8> {
+    let Some(entry) = cache_app(st, name) else {
+        return b"err: no app".to_vec();
+    };
+    if off >= entry.payload_len {
+        return alloc::vec::Vec::new();
+    }
+    let mut out = [0u8; 40];
+    let take = (entry.payload_len - off).min(out.len());
+    out[..take].copy_from_slice(&workspace()[off..off + take]);
+    out.to_vec()
 }
 
 fn target_app_slot(st: &State, name: &[u8]) -> Option<u8> {
@@ -1147,6 +1222,25 @@ fn handle_query(st: &mut State, console: CapSlot, req: &[u8]) -> alloc::vec::Vec
                 out
             }
             None => b"err: range".to_vec(),
+        }
+    } else if let Some(name) = strip_prefix(req, b"app-info ").or_else(|| strip_prefix(req, b"ai "))
+    {
+        app_info(st, trim(name))
+    } else if let Some(name) = strip_prefix(req, b"app-hash ").or_else(|| strip_prefix(req, b"ah "))
+    {
+        app_hash(st, trim(name))
+    } else if let Some(rest) = strip_prefix(req, b"app-sig ").or_else(|| strip_prefix(req, b"as "))
+    {
+        match parse_app_chunk_req(rest) {
+            Some((name, off)) => app_sig(st, name, off),
+            None => b"err: query?".to_vec(),
+        }
+    } else if let Some(rest) =
+        strip_prefix(req, b"app-chunk ").or_else(|| strip_prefix(req, b"ac "))
+    {
+        match parse_app_chunk_req(rest) {
+            Some((name, off)) => app_chunk(st, name, off),
+            None => b"err: query?".to_vec(),
         }
     } else {
         let _ = console;
