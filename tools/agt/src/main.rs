@@ -453,6 +453,36 @@ fn cmd_inspect(args: &[String]) -> Result<(), String> {
         }
     }
 
+    for app_slot in 0..0u8 {
+        let Some(lba) = layout::app_slot_lba(app_slot) else {
+            continue;
+        };
+        vol.read_lba(lba, 1, &mut hdr)?;
+        let Some(app) = layout::parse_app_header(&hdr) else {
+            continue;
+        };
+        let sectors = (app.payload_len + layout::SECTOR - 1) / layout::SECTOR;
+        let mut ciphertext = vec![0u8; sectors * layout::SECTOR];
+        vol.read_lba(lba + 1, sectors as u64, &mut ciphertext)?;
+        let mac_ok = layout::app_header_mac_ok(&vol_key, &hdr, &ciphertext[..app.payload_len]);
+        redoubt_crypto::chacha20::xor_stream(
+            &vol_key,
+            0,
+            &layout::app_nonce(app.slot, app.version),
+            &mut ciphertext[..app.payload_len],
+        );
+        let sha_ok = sha256::sha256(&ciphertext[..app.payload_len]) == app.payload_sha;
+        println!(
+            "app slot {}: {} v{} len={} mac_ok={} sha_ok={}",
+            app.slot,
+            String::from_utf8_lossy(&app.name[..app.name_len]),
+            app.version,
+            app.payload_len,
+            mac_ok,
+            sha_ok
+        );
+    }
+
     // audit tail: walk the hash chain from record 0
     let mut prev = [0u8; 32];
     let mut seq = 0u64;
