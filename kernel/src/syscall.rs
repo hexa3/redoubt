@@ -39,17 +39,13 @@ pub mod num {
 pub const WAIT_NOHANG: u64 = 1;
 
 pub const E_OK: u64 = 0;
-
 pub const E_CAP_MISSING: u64 = 1;
 pub const E_CAP_DENIED: u64 = 2;
 pub const E_NO_REPLY_WAITING: u64 = 4;
-
 pub const E_BAD_ARG: u64 = 5;
-
 pub const E_NO_CHILDREN: u64 = 6;
 /// the receiver handling an ipc call exited before it replied
 pub const E_PEER_DIED: u64 = 7;
-
 /// the endpoint already has a receiver working on an earlier call
 pub const E_ENDPOINT_BUSY: u64 = 8;
 /// nothing to do and the caller said don't wait (WAIT_NOHANG)
@@ -58,7 +54,6 @@ pub const E_WOULD_BLOCK: u64 = 9;
 pub const E_TIMEDOUT: u64 = 10;
 
 const MAX_SPAWN_ELF: usize = 2 * 1024 * 1024;
-
 /// biggest block transfer one syscall can do (4 KiB)
 const MAX_BLOCK_SECTORS: u16 = 8;
 
@@ -183,6 +178,8 @@ pub unsafe extern "sysv64" fn handle_user_fault(
     // keep fault exits different from normal exit codes
     exit_task(tid, 0x100 + vector)
 }
+
+// ------------------------------------------------------------------ helpers
 
 fn current_cr3() -> x86_64::PhysAddr {
     x86_64::registers::control::Cr3::read().0.start_address()
@@ -352,8 +349,6 @@ fn terminate_lifecycle(tid: usize, code: u64) {
     // callers before picking another task.
     abort_ipc_for_exiting_task(tid);
 
-    // a server can fault or exit after taking an ipc request. clean up its
-    // callers before picking another task.
     match fate {
         Fate::Deliver(pid) => {
             // give the exit code to the waiting parent before anything else
@@ -559,6 +554,8 @@ fn sys_wait(tid: usize, frame_ptr: *mut TrapFrame, flags: u64, child: u64) -> *m
         None => sched::park_idle(),
     }
 }
+
+// ------------------------------------------------------------------- ipc
 
 /// check that `slot` has an Endpoint cap with `need` rights
 fn get_endpoint_cap(tid: usize, slot: u64, need: u64) -> Result<u64, u64> {
@@ -987,6 +984,8 @@ fn sys_cap_derive(frame: &mut TrapFrame, tid: usize, a: [u64; 6]) {
     }
 }
 
+// ------------------------------------------------- stats & control
+
 /// SYS_SET_NAME(buf, len): give this task a name (limited, cleaned up).
 fn sys_set_name(frame: &mut TrapFrame, tid: usize, buf: u64, len: usize) {
     const MAX_NAME: usize = 16;
@@ -1037,8 +1036,18 @@ fn sys_stats(frame: &mut TrapFrame, tid: usize, buf: u64, len: usize) {
         my_pages,
         ntasks: task::with_tasks(|ts| ts.len() as u32),
     };
-    unsafe { *(buf as *mut SysStats) = stats };
-    frame.rax = E_OK;
+    // go through a byte buffer, no unaligned writes to user memory
+    let bytes = unsafe {
+        core::slice::from_raw_parts(
+            (&stats as *const SysStats) as *const u8,
+            core::mem::size_of::<SysStats>(),
+        )
+    };
+    if copy_to_user(current_cr3(), buf, bytes) {
+        frame.rax = E_OK;
+    } else {
+        frame.rax = E_BAD_ARG;
+    }
 }
 
 /// SYS_SLEEP(ticks): wait until the pit ticks `ticks` times (at least 1)
@@ -1087,6 +1096,8 @@ fn sys_kill(frame_ptr: *mut TrapFrame, tid: usize, victim: u64) -> *mut TrapFram
     f.rax = E_OK;
     frame_ptr
 }
+
+// ------------------------------------------------------------ block io
 
 /// check that `slot` has a Cap::Block covering `[lba, lba+count)`.
 /// the range is relative to the cap's own start, same as how memory caps
