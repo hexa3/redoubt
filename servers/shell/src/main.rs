@@ -79,6 +79,7 @@ fn execute(
         b"start" | b"stop" | b"restart" => svc_action(console, sup, cmd, rest),
         b"update" => call_print(console, sup, b"update"),
         b"apps" => apps_cmd(console, query),
+        b"app" => app_cmd(console, initfs, query, sup, rest),
         b"slot" => call_print(console, query, b"slot"),
         b"recovery" => recovery_cmd(console, query, sup, rest),
         b"get" => {
@@ -127,6 +128,7 @@ fn help(console: &Console) -> bool {
         b"  start|stop|restart <name>",
         b"  update           apply staged update",
         b"  apps             list installed apps",
+        b"  app install; run|remove <name>",
         b"  slot             active system slot",
         b"  recovery status|select <a|b> confirm",
         b"  get <key>        read configuration",
@@ -194,6 +196,21 @@ fn apps_cmd(console: &Console, query: &CapSlot) -> bool {
         }
     }
     true
+}
+
+fn app_cmd(
+    console: &Console,
+    _initfs: &CapSlot,
+    query: &CapSlot,
+    sup: &CapSlot,
+    rest: &[u8],
+) -> bool {
+    let (verb, name) = split_cmd(rest);
+    match verb {
+        b"list" => apps_cmd(console, query),
+        b"install" if name.is_empty() => call_print(console, sup, b"install-app"),
+        _ => console.print(b"?\n"),
+    }
 }
 
 fn call_print(console: &Console, ep: &CapSlot, req: &[u8]) -> bool {

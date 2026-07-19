@@ -10,8 +10,20 @@ use redoubt_userlib::{sys, CapSlot};
 
 // redoubt-storaged: keeps the config and everything on the disk.
 //
-// caps from initfs: slot 0 console, slot 1 query endpoint, slot 2 config
-// endpoint, slot 3 the disk (block cap, only if there is a disk)
+// owns the volume, through the Cap::Block the kernel enforces: the
+// superblock (active slot, generation counters, dev volume key), slot A and
+// slot B (signed, encrypted system definitions for A/B updates), the runtime
+// config (mac'd key value overrides, never signed rules) and the hash
+// chained audit log.
+//
+// mounting refuses anything wrong: a slot whose header mac, payload digest, or
+// ed25519 signature doesn't check out gets skipped. if neither slot works,
+// storaged goes into recovery mode with the built in factory defaults and
+// won't change anything until a properly signed update installs a real slot.
+//
+// caps initfs gives us:
+//   slot 0 console (w), slot 1 query endpoint (r|w),
+//   slot 2 config endpoint (r|w), slot 3 whole disk block (r|w|g | missing)
 
 const SLOT_PAYLOAD_SECTORS: u64 = (layout::PAYLOAD_CAP / layout::SECTOR) as u64;
 
@@ -589,6 +601,148 @@ fn app_at_index(st: &State, want: usize) -> Option<AppEntry> {
     None
 }
 
+fn target_app_slot(st: &State, name: &[u8]) -> Option<u8> {
+    if let Some(current) = best_app(st, name) {
+        return layout::app_peer_slot(current.slot);
+    }
+    for first in (0..layout::APP_SLOTS as u8).step_by(2) {
+        let second = first + 1;
+        if !st.apps.iter().any(|a| a.slot == first || a.slot == second) {
+            return Some(first);
+        }
+    }
+    None
+}
+
+fn install_app(st: &mut State, console: CapSlot) -> alloc::vec::Vec<u8> {
+    let Some(cap) = st.block else {
+        return b"err: no volume".to_vec();
+    };
+    if st.recovery {
+        return b"err: recovery mode".to_vec();
+    }
+    let mut head = [0u8; layout::SECTOR];
+    if !br(cap, layout::STAGING_LBA, 1, &mut head) {
+        return b"err: staging io".to_vec();
+    }
+    if &head[0..8] != layout::APP_PKG_MAGIC || head[8] != layout::APP_FORMAT_VERSION {
+        return b"err: no app package".to_vec();
+    }
+    // `pkg_head` only sees the first sector. get the length from the fixed
+    // info, then read the whole package into the shared buffer.
+    let package_len = u32::from_le_bytes(head[12..16].try_into().unwrap_or([0; 4])) as usize;
+    if package_len == 0 || package_len > layout::APP_STAGE_CAP {
+        return b"err: malformed app".to_vec();
+    }
+    let bytes = layout::APP_PKG_HEADER + package_len;
+    let sectors = (bytes + layout::SECTOR - 1) / layout::SECTOR;
+    let raw = workspace();
+    let mut done = 0usize;
+    while done < sectors * layout::SECTOR {
+        let take = (sectors * layout::SECTOR - done).min(8 * layout::SECTOR);
+        let count = (take / layout::SECTOR) as u16;
+        if !br(
+            cap,
+            layout::STAGING_LBA + (done / layout::SECTOR) as u64,
+            count,
+            &mut raw[done..done + take],
+        ) {
+            return b"err: staging io".to_vec();
+        }
+        done += take;
+    }
+    let Some(pkg) = layout::parse_app_stage_package(&raw[..bytes]) else {
+        return b"err: malformed app".to_vec();
+    };
+    if !app_name_valid(&pkg.name[..pkg.name_len]) || sha256::sha256(pkg.payload) != pkg.payload_sha
+    {
+        return b"err: BAD PACKAGE".to_vec();
+    }
+    let signed = layout::app_signing_message(
+        &pkg.name[..pkg.name_len],
+        pkg.version,
+        pkg.payload.len(),
+        &pkg.payload_sha,
+    );
+    if ed25519::verify(&st.pubkey, &signed, &pkg.signature) != Ok(()) {
+        return b"err: BAD SIGNATURE".to_vec();
+    }
+    let name = pkg.name;
+    let name_len = pkg.name_len;
+    let payload_len = pkg.payload.len();
+    let version = pkg.version;
+    let payload_sha = pkg.payload_sha;
+    let signature = pkg.signature;
+    let Some(slot) = target_app_slot(st, &name[..name_len]) else {
+        return b"err: app store full".to_vec();
+    };
+    let Some(slot_lba) = layout::app_slot_lba(slot) else {
+        return b"err: internal".to_vec();
+    };
+
+    // move the plaintext down over its package header, zero the sector padding, then
+    // encrypt only the signed length. header gets written last.
+    raw.copy_within(layout::APP_PKG_HEADER..bytes, 0);
+    let padded = (payload_len + layout::SECTOR - 1) / layout::SECTOR * layout::SECTOR;
+    raw[payload_len..padded].fill(0);
+    let mut hdr = [0u8; layout::SECTOR];
+    if !layout::write_app_header(
+        &mut hdr,
+        slot,
+        &name[..name_len],
+        version,
+        &raw[..payload_len],
+        &signature,
+    ) {
+        return b"err: malformed app".to_vec();
+    }
+    redoubt_crypto::chacha20::xor_stream(
+        &st.vol_key,
+        0,
+        &layout::app_nonce(slot, version),
+        &mut raw[..payload_len],
+    );
+    let mac = layout::app_header_mac(&st.vol_key, &hdr, &raw[..payload_len]);
+    hdr[layout::APP_HDR_MAC_OFF..layout::APP_HDR_MAC_END].copy_from_slice(&mac);
+    let zeros = [0u8; layout::SECTOR];
+    if !bw(cap, slot_lba, 1, &zeros) {
+        return b"err: app io".to_vec();
+    }
+    let mut wrote = 0usize;
+    while wrote < padded {
+        let take = (padded - wrote).min(8 * layout::SECTOR);
+        if !bw(
+            cap,
+            slot_lba + 1 + (wrote / layout::SECTOR) as u64,
+            (take / layout::SECTOR) as u16,
+            &raw[wrote..wrote + take],
+        ) {
+            return b"err: app io".to_vec();
+        }
+        wrote += take;
+    }
+    if !bw(cap, slot_lba, 1, &hdr) {
+        return b"err: app io".to_vec();
+    }
+    let entry = AppEntry {
+        slot,
+        name,
+        name_len,
+        payload_len,
+        version,
+        payload_sha,
+        signature,
+    };
+    st.apps.retain(|a| a.slot != slot);
+    st.apps.push(entry);
+    st.cached_app = None;
+    let mut audit = b"app-install ".to_vec();
+    audit.extend_from_slice(&entry.name[..entry.name_len]);
+    audit_raw(st, &audit);
+    let _ = console;
+    b"ok installed".to_vec()
+}
+
 fn zero_header(cap: CapSlot, slot: layout::SlotId) {
     let zeros = [0u8; layout::SECTOR];
     bw(cap, slot.hdr_lba(), 1, &zeros);
@@ -1080,6 +1234,8 @@ fn handle_config(st: &mut State, console: CapSlot, req: &[u8]) -> alloc::vec::Ve
         select_verified_slot(st, layout::SlotId::A)
     } else if req == b"select-slot b confirm" {
         select_verified_slot(st, layout::SlotId::B)
+    } else if req == b"install-app" {
+        install_app(st, console)
     } else {
         b"err: config?".to_vec()
     }
