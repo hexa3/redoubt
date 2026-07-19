@@ -136,6 +136,8 @@ fn load_key(prefix: &str) -> Result<[u8; 32], String> {
     Ok(seed)
 }
 
+// ----------------------------------------------------------------- keygen
+
 fn cmd_keygen(args: &[String]) -> Result<(), String> {
     let out = arg_of(args, "--out").ok_or("keygen needs --out <prefix>")?;
     let prefix = PathBuf::from(&out);
@@ -361,6 +363,9 @@ fn cmd_apppack(args: &[String]) -> Result<(), String> {
     let key_prefix = arg_of(args, "--key").unwrap_or_else(|| "keys/dev/redoubt".into());
     let corrupt = flag_present(args, "--corrupt");
 
+    if !valid_app_name(name.as_bytes()) {
+        return Err("app name must be 1..24 ASCII letters, digits, or hyphens".into());
+    }
     let payload = std::fs::read(&elf_path).map_err(|e| format!("{elf_path}: {e}"))?;
     if payload.is_empty() || payload.len() > layout::APP_STAGE_CAP {
         return Err(format!(
@@ -407,6 +412,12 @@ fn cmd_apppack(args: &[String]) -> Result<(), String> {
         println!("staged app '{name}' v{version}");
     }
     Ok(())
+}
+
+fn valid_app_name(name: &[u8]) -> bool {
+    !name.is_empty()
+        && name.len() <= layout::APP_NAME_MAX
+        && name.iter().all(|b| b.is_ascii_alphanumeric() || *b == b'-')
 }
 
 // ---------------------------------------------------------------- inspect
