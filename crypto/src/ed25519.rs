@@ -13,6 +13,8 @@
 
 use crate::sha512::{sha512, Sha512};
 
+// ------------------------------------------------------------------ field
+
 #[derive(Clone, Copy)]
 struct Fe([u64; 5]);
 
@@ -301,6 +303,8 @@ fn sqrt_m1() -> Fe {
     *SQRT_M1.call_once(|| Fe::from_u64(2).pow_bytes_exp(&exp_shr(exp_p_minus(1), 2)))
 }
 
+// ------------------------------------------------------------------ group
+
 #[derive(Clone, Copy)]
 struct Point {
     x: Fe,
@@ -455,6 +459,7 @@ fn scalar_mul_point(scalar_le: &[u8; 32], p: Point) -> Point {
     }
     acc
 }
+// ------------------------------------------------------- scalars mod L
 
 /// group order L, little endian u32 limbs
 const L_LIMBS: [u32; 8] = [
@@ -512,6 +517,21 @@ fn mod_l(input_le: &[u8]) -> [u8; 32] {
     out
 }
 
+fn bytes_geq_l(bytes: &[u8; 32]) -> bool {
+    let mut lb = [0u8; 32];
+    for i in 0..8 {
+        lb[i * 4..i * 4 + 4].copy_from_slice(&L_LIMBS[i].to_le_bytes());
+    }
+    for i in (0..32).rev() {
+        match bytes[i].cmp(&lb[i]) {
+            core::cmp::Ordering::Greater => return true,
+            core::cmp::Ordering::Less => return false,
+            core::cmp::Ordering::Equal => {}
+        }
+    }
+    true
+}
+
 /// (a*b + c) mod L for 32 byte scalars
 fn mul_add_mod_l(a: &[u8; 32], b: &[u8; 32], c: &[u8; 32]) -> [u8; 32] {
     // 512 bit product the slow way
@@ -553,10 +573,10 @@ fn mul_add_mod_l(a: &[u8; 32], b: &[u8; 32], c: &[u8; 32]) -> [u8; 32] {
     mod_l(&wide)
 }
 
+// ------------------------------------------------------------ public api
+
 pub const SEED_LEN: usize = 32;
-
 pub const PUBLIC_LEN: usize = 32;
-
 pub const SIGNATURE_LEN: usize = 64;
 
 /// turn a seed into the clamped secret scalar and the nonce prefix
@@ -628,6 +648,9 @@ pub fn verify(
     let mut s_bytes = [0u8; 32];
     s_bytes.copy_from_slice(&sig[32..64]);
 
+    if bytes_geq_l(&s_bytes) {
+        return Err(VerifyError::Malformed);
+    }
     let big_r = decompress(&r_bytes).ok_or(VerifyError::Malformed)?;
     let a_point = decompress(public).ok_or(VerifyError::Malformed)?;
 
@@ -646,6 +669,8 @@ pub fn verify(
         Err(VerifyError::Invalid)
     }
 }
+
+// -------------------------------------------------------------- randomness
 
 /// mix random-ish jitter bytes into 32 bytes (for making dev keys and
 /// dev volume keys on the device only). not a real CSPRNG, real keys
