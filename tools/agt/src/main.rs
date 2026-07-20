@@ -78,6 +78,9 @@ impl Volume {
             .open(path)
             .map_err(|e| format!("open {}: {e}", path.display()))?;
         let len = f.metadata().map_err(|e| e.to_string())?.len();
+        if len % layout::SECTOR as u64 != 0 {
+            return Err(format!("{}: not sector-aligned", path.display()));
+        }
         Ok(Volume {
             file: f,
             sectors: len / layout::SECTOR as u64,
@@ -85,33 +88,77 @@ impl Volume {
     }
 
     fn create(path: &Path, sectors: u64) -> Result<Volume, String> {
+        if sectors == 0 {
+            return Err("volume must contain at least one sector".into());
+        }
+        if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+            std::fs::create_dir_all(parent)
+                .map_err(|e| format!("create {}: {e}", parent.display()))?;
+        }
         let f = OpenOptions::new()
             .read(true)
             .write(true)
-            .create(true)
+            .create_new(true)
             .open(path)
             .map_err(|e| format!("create {}: {e}", path.display()))?;
-        f.set_len(sectors * layout::SECTOR as u64)
-            .map_err(|e| e.to_string())?;
+        // grow to exactly sectors * 512 bytes
+        let end = sectors
+            .checked_mul(layout::SECTOR as u64)
+            .ok_or("volume size overflow")?;
+        (&f).seek(SeekFrom::Start(end.saturating_sub(1)))
+            .and_then(|_| Write::write_all(&mut &f, &[0]))
+            .map_err(|e| format!("size {}: {e}", path.display()))?;
         Ok(Volume { file: f, sectors })
     }
 
-    fn read_lba(&mut self, lba: u64, _count: u64, buf: &mut [u8]) -> Result<(), String> {
+    fn lba_offset(&self, lba: u64, count: u64) -> Result<u64, String> {
+        let end = lba
+            .checked_add(count)
+            .ok_or_else(|| format!("LBA range overflow: {lba}+{count}"))?;
+        if end > self.sectors {
+            return Err(format!("access past end of volume: lba {lba}"));
+        }
+        lba.checked_mul(layout::SECTOR as u64)
+            .ok_or_else(|| format!("LBA offset overflow: {lba}"))
+    }
+
+    fn read_lba(&mut self, lba: u64, count: u64, buf: &mut [u8]) -> Result<(), String> {
+        let bytes = usize::try_from(
+            count
+                .checked_mul(layout::SECTOR as u64)
+                .ok_or("read length overflow")?,
+        )
+        .map_err(|_| "read length does not fit host address space")?;
+        if buf.len() != bytes {
+            return Err(format!(
+                "read buffer is {} bytes; expected {bytes}",
+                buf.len()
+            ));
+        }
+        let offset = self.lba_offset(lba, count)?;
         self.file
-            .seek(SeekFrom::Start(lba * layout::SECTOR as u64))
+            .seek(SeekFrom::Start(offset))
             .and_then(|_| self.file.read_exact(buf))
             .map_err(|e| format!("read lba {lba}: {e}"))
     }
 
     fn write_lba(&mut self, lba: u64, buf: &[u8]) -> Result<(), String> {
+        if buf.len() % layout::SECTOR != 0 {
+            return Err(format!(
+                "write buffer is not {}-byte aligned",
+                layout::SECTOR
+            ));
+        }
+        let count = (buf.len() / layout::SECTOR) as u64;
+        let offset = self.lba_offset(lba, count)?;
         self.file
-            .seek(SeekFrom::Start(lba * layout::SECTOR as u64))
+            .seek(SeekFrom::Start(offset))
             .and_then(|_| self.file.write_all(buf))
             .map_err(|e| format!("write lba {lba}: {e}"))
     }
 
     fn flush(&mut self) -> Result<(), String> {
-        self.file.sync_all().map_err(|e| e.to_string())
+        self.file.flush().map_err(|e| e.to_string())
     }
 }
 
