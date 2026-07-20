@@ -249,7 +249,18 @@ fn cmd_mkvol(args: &[String]) -> Result<(), String> {
         Some(s) => s.parse().map_err(|_| "bad --size-mb")?,
         None => 16,
     };
-    let sectors = size_mb * 1024 * 1024 / layout::SECTOR as u64;
+    let sectors = size_mb
+        .checked_mul(1024 * 1024)
+        .ok_or("--size-mb overflow")?
+        / layout::SECTOR as u64;
+    // where the staging area ends (highest lba) is the smallest volume
+    // that can be formatted.
+    let min_sectors = layout::STAGING_LBA + layout::STAGING_SECTORS;
+    if sectors < min_sectors {
+        return Err(format!(
+            "volume is too small: {sectors} sectors; need at least {min_sectors}"
+        ));
+    }
 
     let path = PathBuf::from(&image);
     let mut vol = if path.exists() {
@@ -264,6 +275,12 @@ fn cmd_mkvol(args: &[String]) -> Result<(), String> {
     } else {
         Volume::create(&path, sectors)?
     };
+    if vol.sectors < min_sectors {
+        return Err(format!(
+            "{image} is too small: {} sectors; need at least {min_sectors}",
+            vol.sectors
+        ));
+    }
 
     let seed = load_key(&key_prefix)?;
     let signature_holder = seed; // naming clarity below
@@ -350,6 +367,8 @@ fn write_slot(
     vol.write_lba(slot.payload_lba(), &region)
 }
 
+// ---------------------------------------------------------------- updpack
+
 fn cmd_updpack(args: &[String]) -> Result<(), String> {
     let image = arg_of(args, "--image").ok_or("updpack needs --image")?;
     let payload_path = arg_of(args, "--payload").ok_or("updpack needs --payload <file>")?;
@@ -404,6 +423,8 @@ fn cmd_updpack(args: &[String]) -> Result<(), String> {
     }
     Ok(())
 }
+
+// ---------------------------------------------------------------- apppack
 
 /// build and stage a signed app package. the device checks the
 /// signature before it writes anything to an app slot, the package
