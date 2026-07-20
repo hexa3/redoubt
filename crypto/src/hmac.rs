@@ -1,7 +1,7 @@
 //! hmac-sha256 (rfc 2104). used for the superblock/slot checks and
 //! the audit record macs
 
-use crate::sha256::{Sha256, DIGEST_LEN};
+use crate::sha256::{sha256, Sha256, DIGEST_LEN};
 
 pub const TAG_LEN: usize = DIGEST_LEN;
 
@@ -15,7 +15,12 @@ pub struct HmacSha256 {
 impl HmacSha256 {
     pub fn new(key: &[u8]) -> Self {
         let mut k = [0u8; BLOCK];
-        k[..key.len()].copy_from_slice(key);
+        if key.len() > BLOCK {
+            let d = sha256(key);
+            k[..DIGEST_LEN].copy_from_slice(&d);
+        } else {
+            k[..key.len()].copy_from_slice(key);
+        }
         let mut ipad = [0x36u8; BLOCK];
         let mut opad = [0x5cu8; BLOCK];
         for i in 0..BLOCK {
