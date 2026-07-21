@@ -53,12 +53,12 @@ fn arg_of(args: &[String], flag: &str) -> Option<String> {
         .cloned()
 }
 
-fn hex_encode(b: &[u8]) -> String {
-    b.iter().map(|x| format!("{x:02x}")).collect()
-}
-
 fn flag_present(args: &[String], flag: &str) -> bool {
     args.iter().any(|a| a == flag)
+}
+
+fn hex_encode(b: &[u8]) -> String {
+    b.iter().map(|x| format!("{x:02x}")).collect()
 }
 
 fn hex_decode(s: &str) -> Result<Vec<u8>, String> {
