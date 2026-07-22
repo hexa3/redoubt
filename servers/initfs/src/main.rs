@@ -31,8 +31,8 @@ static PUB_HEX: &str = env!("REDOUBT_STORE_PUB");
 
 static HELLO_ELF: &[u8] = include_bytes!(env!("REDOUBT_ELF_HELLO"));
 static FAULT_TEST_ELF: &[u8] = include_bytes!(env!("REDOUBT_ELF_FAULT_TEST"));
-static SHELL_ELF: &[u8] = include_bytes!(env!("REDOUBT_ELF_SHELL"));
 static HEART_ELF: &[u8] = include_bytes!(env!("REDOUBT_ELF_HEART"));
+static SHELL_ELF: &[u8] = include_bytes!(env!("REDOUBT_ELF_SHELL"));
 static STORAGED_ELF: &[u8] = include_bytes!(env!("REDOUBT_ELF_STORAGED"));
 static SUPD_ELF: &[u8] = include_bytes!(env!("REDOUBT_ELF_SUPD"));
 
@@ -170,6 +170,11 @@ fn main() -> ! {
     }
 
     let console = CapSlot(0);
+    let fs = CapSlot(1);
+    let cfg = CapSlot(2);
+    let sup = CapSlot(3);
+    let info = CapSlot(4);
+    let stdin = CapSlot(5);
 
     // cap sanity check
     // giving away a cap without the grant right has to fail
@@ -192,12 +197,9 @@ fn main() -> ! {
         ),
     }
 
-    let fs = CapSlot(1);
-    let cfg = CapSlot(2);
-    let sup = CapSlot(3);
-    let info = CapSlot(4);
-    let stdin = CapSlot(5);
-
+    // storage + supervisor
+    // storaged gets console(w), both storage endpoints (rw), and the
+    // whole disk block cap if there is one. it can't touch our endpoint.
     let storaged_grants: alloc::vec::Vec<(CapSlot, u64)> = {
         let mut v = alloc::vec![
             (console, redoubt_userlib::R_WRITE),
