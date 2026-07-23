@@ -2,9 +2,12 @@
 name = "redoubt-userlib"
 version = "0.1.0"
 edition = "2021"
+license = "Apache-2.0"
 
 [lib]
 name = "redoubt_userlib"
 path = "src/lib.rs"
+# this is the runtime for the user programs.  it has
+# `_start` and `panic_impl`, so a normal test harness can't link it.
 test = false
 doctest = false
