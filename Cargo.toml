@@ -2,6 +2,8 @@
 name = "redoubt-build"
 version = "0.1.0"
 edition = "2021"
+license = "Apache-2.0"
+description = "builds the redoubt kernel + servers into a bootable disk image"
 
 [build-dependencies]
 bootloader = { version = "0.11", default-features = false, features = ["bios"] }
