@@ -10,5 +10,8 @@ fn main() {
         .join("x86_64-user.ld");
     println!("cargo:rustc-link-arg=-T{}", ld.display());
     println!("cargo:rustc-link-arg=-no-pie");
+    // stripped binaries keep the boot image small, the loader ignores debug sections anyway
+    // but the spawn size limit counts the whole file
+    println!("cargo:rustc-link-arg=-s");
     println!("cargo:rerun-if-changed={}", ld.display());
 }
