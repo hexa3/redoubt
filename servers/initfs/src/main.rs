@@ -288,7 +288,7 @@ fn dispatch_req(req: &[u8], console: CapSlot, info: CapSlot) -> alloc::vec::Vec<
     if req.strip_prefix(b"chunk ".as_slice()).is_some() {
         return handle_chunk(req);
     }
-    b"err: usage?".to_vec()
+    b"err: usage 'exec <name>', 'app <name>', or 'fetch <name>'".to_vec()
 }
 
 fn trim(mut s: &[u8]) -> &[u8] {
