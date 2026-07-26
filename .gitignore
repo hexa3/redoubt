@@ -1,5 +1,13 @@
 /target
 redoubt-bios.img
 *.img
+Cargo.lock.orig
+*.log
+dist/
+
+# dev keys and screenshots etc, don't commit these
 keys/dev/*.seed
 keys/dev/*.pub
+.redoubt-screen.*
+.drive-screen.*
+.redoubt-interactive.*
