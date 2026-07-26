@@ -147,7 +147,11 @@ impl Drive {
         // 0xEA is CACHE FLUSH EXT. 0xE7 is the old 28 bit one;
         // qemu takes both, real lba48 disks need the EXT one
         self.p_out(7, 0xE7);
-        self.wait_not_busy()
+        self.wait_not_busy()?;
+        if self.p_in(7) & SR_ERR != 0 {
+            return Err(AtaError::DeviceError);
+        }
+        Ok(())
     }
 
     fn read_sectors(&self, lba: u64, count: u16, buf: &mut [u8]) -> Result<(), AtaError> {
