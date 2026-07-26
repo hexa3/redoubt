@@ -117,7 +117,10 @@ unsafe fn do_handle_trap(frame_ptr: *mut TrapFrame, vector: u64) -> *mut TrapFra
             maybe_preempt(frame_ptr)
         }
         trap::VECTOR_SYSCALL => syscall::dispatch(frame_ptr),
-        _ => frame_ptr,
+        other => {
+            kprintln!("[redoubt] unexpected vector {other}");
+            frame_ptr
+        }
     }
 }
 
