@@ -73,7 +73,7 @@ impl Editor {
 
     fn remember(&mut self, line: &[u8]) {
         self.history_pos = None;
-        if line.is_empty() {
+        if line.is_empty() || self.history.last().is_some_and(|last| last == line) {
             return;
         }
         if self.history.len() == HISTORY_MAX {
