@@ -55,7 +55,7 @@ fn main() -> ! {
     // sent here has to fit in it, newline included.
     console.print(b"redoubt shell ready. type 'help'.\n");
     loop {
-        console.print(b"redoubt> ");
+        console.print(b"> ");
         let line = console.read_line();
         let text = trim(&line);
         if text.is_empty() {
