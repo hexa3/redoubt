@@ -367,14 +367,14 @@ fn terminate_lifecycle(tid: usize, code: u64) {
             });
             sched::make_ready(pid, true);
             task::schedule_reap(tid);
-            kprintln!("[redoubt] tid {tid} exited (code={code:#x})");
+            kprintln!("[redoubt] tid {tid} exited (code={code:#x}) -> delivered to tid {pid}");
         }
         Fate::Linger => {
-            kprintln!("[redoubt] tid {tid} exited (code={code:#x})");
+            kprintln!("[redoubt] tid {tid} exited (code={code:#x}), awaiting wait()");
         }
         Fate::Orphan => {
             task::schedule_reap(tid);
-            kprintln!("[redoubt] tid {tid} exited (code={code:#x})");
+            kprintln!("[redoubt] tid {tid} exited (code={code:#x}), reaped");
         }
     }
 }
