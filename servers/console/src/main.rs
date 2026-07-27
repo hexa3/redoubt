@@ -102,7 +102,7 @@ impl Editor {
             }
             0x03 => {
                 // ctrl-c: show it got cancelled and return an empty line. the shell
-                // redraws its prompt imediately.
+                // redraws its prompt immediately.
                 self.history_pos = None;
                 self.line.clear();
                 sys::debug_write_raw(b"^C\n");
