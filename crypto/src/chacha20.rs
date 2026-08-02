@@ -4,6 +4,7 @@
 pub const KEY_LEN: usize = 32;
 pub const NONCE_LEN: usize = 12;
 
+#[inline(always)]
 fn quarter_round(s: &mut [u32; 16], a: usize, b: usize, c: usize, d: usize) {
     s[a] = s[a].wrapping_add(s[b]);
     s[d] ^= s[a];
