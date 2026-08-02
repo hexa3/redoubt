@@ -118,6 +118,11 @@ impl Drive {
         }
 
         // atapi drives put their signature in lba mid/high
+        let mid = d.p_in(4);
+        let high = d.p_in(5);
+        if (mid, high) == (0x14, 0xEB) || (mid, high) == (0x69, 0x96) {
+            return None; // cd-rom, don't care
+        }
 
         let mut spins = SPIN_IDENTIFY;
         while d.p_in(7) & SR_BSY != 0 {
