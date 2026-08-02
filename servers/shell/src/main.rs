@@ -94,6 +94,9 @@ fn execute(
         b"slot" => call_print(console, query, b"slot"),
         b"recovery" => recovery_cmd(console, query, sup, rest),
         b"get" => {
+            if rest.is_empty() {
+                return console.print(b"usage: get <key>\n");
+            }
             let mut req: alloc::vec::Vec<u8> = b"get ".to_vec();
             req.extend_from_slice(rest);
             call_print(console, query, &req)
