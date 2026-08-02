@@ -282,6 +282,12 @@ fn services_cmd(console: &Console, sup: &CapSlot) -> bool {
 }
 
 fn svc_action(console: &Console, sup: &CapSlot, verb: &[u8], name: &[u8]) -> bool {
+    if name.is_empty() {
+        let mut out: alloc::vec::Vec<u8> = b"usage: ".to_vec();
+        out.extend_from_slice(verb);
+        out.extend_from_slice(b" <name>\n");
+        return console.print(&out);
+    }
     let mut req: alloc::vec::Vec<u8> = alloc::vec::Vec::with_capacity(name.len() + 9);
     req.extend_from_slice(verb);
     req.push(b' ');
