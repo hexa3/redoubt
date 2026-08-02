@@ -135,6 +135,7 @@ pub fn dispatch(frame_ptr: *mut TrapFrame) -> *mut TrapFrame {
             frame_ptr
         }
         num::REBOOT => {
+            kprintln!("[redoubt] tid {tid} requested reboot");
             crate::ata::machine_reboot()
         }
         num::SLEEP => sys_sleep(tid, frame_ptr, a[0]),
