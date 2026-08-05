@@ -193,7 +193,12 @@ fn maybe_preempt(frame_ptr: *mut TrapFrame) -> *mut TrapFrame {
 pub fn park_idle() -> ! {
     if !IDLE_REPORTED.swap(true, Ordering::Relaxed) {
         let ticks = interrupts::ticks();
-        kprintln!("[redoubt] no runnable tasks; idle (uptime {ticks} ticks)");
+        kprintln!("[redoubt] no runnable tasks; idle (uptime {ticks} ticks). task table:");
+        task::with_tasks(|ts| {
+            for t in ts.iter() {
+                kprintln!("[redoubt]   tid {:>2}  {:<8}  {:?}", t.id, t.name, t.state);
+            }
+        });
     }
     core::sync::atomic::fence(core::sync::atomic::Ordering::SeqCst);
     // get off the dying task's address space and its kernel stack before
