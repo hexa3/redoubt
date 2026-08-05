@@ -347,6 +347,7 @@ fn handle_op(
                 let _ = redoubt_userlib::kill(tid);
                 // exit gets reaped on the next loop, do it right away
                 services[idx].restart = true;
+                services[idx].failures = 0;
                 services[idx].state = SvcState::Waiting(redoubt_userlib::ticks() + 1);
                 drain_one(services, console, fs, query);
                 return b"ok restarting".to_vec();
