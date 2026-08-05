@@ -103,6 +103,9 @@ impl Task {
                 self.name.push(b as char);
             }
         }
+        if self.name.is_empty() {
+            self.name.push('?');
+        }
     }
 }
 
