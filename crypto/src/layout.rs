@@ -367,7 +367,7 @@ pub fn parse_stage_package(buf: &[u8]) -> Option<(&[u8], [u8; 64])> {
         return None;
     }
     let len = u64::from_le_bytes(buf[PKG_LEN_OFF..PKG_LEN_OFF + 8].try_into().ok()?) as usize;
-    if len > SLOT_IMAGE_MAX || buf.len() < PKG_IMAGE_OFF + len {
+    if len == 0 || len > SLOT_IMAGE_MAX || buf.len() < PKG_IMAGE_OFF + len {
         return None;
     }
     let mut sig = [0u8; 64];
