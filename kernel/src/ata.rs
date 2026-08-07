@@ -81,7 +81,7 @@ impl Drive {
     fn setup_lba48(&self, lba: u64, count: u16) -> Result<(), AtaError> {
         if count == 0
             || count > 256
-            || lba + count as u64 > self.sectors
+            || lba.checked_add(count as u64).ok_or(AtaError::BadArgs)? > self.sectors
         {
             return Err(AtaError::BadArgs);
         }
