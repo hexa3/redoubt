@@ -814,8 +814,12 @@ fn install_app(st: &mut State, console: CapSlot) -> alloc::vec::Vec<u8> {
     let mut audit = b"app-install ".to_vec();
     audit.extend_from_slice(&entry.name[..entry.name_len]);
     audit_raw(st, &audit);
+    let mut out = b"ok app ".to_vec();
+    out.extend_from_slice(&entry.name[..entry.name_len]);
+    out.extend_from_slice(b" v");
+    push_num(&mut out, entry.version);
     let _ = console;
-    b"ok installed".to_vec()
+    out
 }
 
 fn remove_app(st: &mut State, name: &[u8]) -> alloc::vec::Vec<u8> {
