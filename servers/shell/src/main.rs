@@ -36,7 +36,13 @@ impl Console {
     fn read_line(&self) -> alloc::vec::Vec<u8> {
         match self.stdin.call(msg::pack(b"read")) {
             Ok(words) => msg::unpack(&words),
-            Err(_) => alloc::vec::Vec::new(),
+            Err(e) => {
+                let mut m: alloc::vec::Vec<u8> = b"[read-errno ".to_vec();
+                push_num(&mut m, e);
+                m.push(b']');
+                redoubt_userlib::print_split(self.out, &m);
+                alloc::vec::Vec::new()
+            }
         }
     }
 }
