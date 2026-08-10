@@ -388,6 +388,9 @@ fn cmd_updpack(args: &[String]) -> Result<(), String> {
     layout::parse_superblock(&sb).ok_or("not a formatted redoubt volume".to_string())?;
     let mut vol_key = [0u8; 32];
     vol_key.copy_from_slice(&sb[layout::SB_KEY_OFF..layout::SB_KEY_OFF + 32]);
+    if !layout::superblock_valid(&vol_key, &sb) {
+        return Err("superblock MAC invalid".into());
+    }
 
     let payload = std::fs::read(&payload_path).map_err(|e| format!("{payload_path}: {e}"))?;
     let payload_sig = ed25519::sign(&seed, &payload);
