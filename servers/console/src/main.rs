@@ -68,6 +68,7 @@ impl Editor {
             self.replace_line(&line);
         } else {
             self.history_pos = None;
+            self.replace_line(b"");
         }
     }
 
