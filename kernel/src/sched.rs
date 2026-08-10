@@ -227,6 +227,7 @@ pub fn park_idle() -> ! {
 pub fn kickoff() -> ! {
     match pick_next(None) {
         Some(tid) => {
+            kprintln!("[redoubt] scheduler kickoff -> tid {tid}");
             unsafe {
                 let rsp = resume(tid);
                 asm!(
