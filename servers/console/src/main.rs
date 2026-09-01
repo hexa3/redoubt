@@ -88,7 +88,7 @@ impl Editor {
     fn feed(&mut self, b: u8) -> Option<alloc::vec::Vec<u8>> {
         // todo: tab completion
         match b {
-            0x08 => {
+            0x08 | 0x7f => {
                 self.history_pos = None;
                 if self.line.pop().is_some() {
                     sys::debug_write_raw(b"\x08 \x08");
