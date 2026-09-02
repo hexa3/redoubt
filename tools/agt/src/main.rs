@@ -393,6 +393,9 @@ fn cmd_updpack(args: &[String]) -> Result<(), String> {
     }
 
     let payload = std::fs::read(&payload_path).map_err(|e| format!("{payload_path}: {e}"))?;
+    if payload.len() > layout::PAYLOAD_CAP {
+        return Err("payload too large for slot capacity".into());
+    }
     let payload_sig = ed25519::sign(&seed, &payload);
 
     // seal the whole slot image (header + gap + encrypted payload)
