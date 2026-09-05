@@ -8,5 +8,5 @@ use redoubt_userlib as _;
 // redoubt survives, the kernel should kill this task and give 0x106 to its parent.
 #[no_mangle]
 fn main() -> ! {
-    unsafe { core::arch::asm!("int3", options(noreturn)) }
+    unsafe { core::arch::asm!("ud2", options(noreturn)) }
 }
