@@ -210,7 +210,7 @@ pub mod raw {
 }
 
 impl CapSlot {
-    /// synchronous call: wait untill the server replies
+    /// synchronous call: wait until the server replies
     /// returns reply words or errno
     pub fn call(self, w: [u64; 5]) -> Result<[u64; 5], u64> {
         // slot + 5 message words fill the six argument registers exactly.
