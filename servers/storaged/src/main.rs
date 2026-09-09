@@ -824,6 +824,9 @@ fn install_app(st: &mut State, console: CapSlot) -> alloc::vec::Vec<u8> {
 }
 
 fn remove_app(st: &mut State, name: &[u8]) -> alloc::vec::Vec<u8> {
+    if !app_name_valid(name) {
+        return b"err: invalid app".to_vec();
+    }
     let Some(cap) = st.block else {
         return b"err: no volume".to_vec();
     };
