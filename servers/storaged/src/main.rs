@@ -813,6 +813,7 @@ fn install_app(st: &mut State, console: CapSlot) -> alloc::vec::Vec<u8> {
     st.cached_app = None;
     let mut audit = b"app-install ".to_vec();
     audit.extend_from_slice(&entry.name[..entry.name_len]);
+    audit.truncate(38);
     audit_raw(st, &audit);
     let mut out = b"ok app ".to_vec();
     out.extend_from_slice(&entry.name[..entry.name_len]);
