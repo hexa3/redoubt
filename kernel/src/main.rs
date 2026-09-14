@@ -15,6 +15,7 @@ mod heap;
 mod input;
 mod interrupts;
 mod paging;
+mod pci;
 mod sched;
 mod serial;
 mod syscall;
