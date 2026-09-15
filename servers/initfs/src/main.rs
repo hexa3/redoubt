@@ -102,6 +102,9 @@ fn parse_manifest(m: &[u8]) -> alloc::vec::Vec<ManifestEntry> {
         let n = parts[0].len().min(16);
         e.name[..n].copy_from_slice(&parts[0][..n]);
         e.name_len = n;
+        if core::str::from_utf8(parts[2]).unwrap_or("").len() != 64 {
+            continue;
+        }
         let mut ok = true;
         for i in 0..32 {
             match u8::from_str_radix(
