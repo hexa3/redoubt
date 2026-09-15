@@ -111,7 +111,7 @@ global_asm!(
 // on). ring 3 traps push all five cpu words and can be switched away from.
 // ring 0 timer traps only push rip/cs/rflags, they're handled right there
 // and have to return through exactly those three words. don't make up
-// rsp/ss here: iretq doesn't pop them when going back to the same privelege
+// rsp/ss here: iretq doesn't pop them when going back to the same privilege
 // level.
 .macro TRAP_STUB name:req, vector:req
 .globl \\name
