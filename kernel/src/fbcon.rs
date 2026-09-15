@@ -22,6 +22,9 @@ impl Screen {
             return;
         }
         let idx = (y * self.info.width + x) * self.info.bytes_per_pixel;
+        if idx + self.info.bytes_per_pixel > self.buf.len() {
+            return;
+        }
         match self.info.pixel_format {
             PixelFormat::Rgb => {
                 self.buf[idx] = rgb[0];
