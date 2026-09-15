@@ -1005,7 +1005,7 @@ fn select_verified_slot(st: &mut State, target: layout::SlotId) -> alloc::vec::V
 
 /// begin-update: check + apply the staged package into the inactive slot,
 /// then commit only after checking it again by itself. the update agent is a
-/// seperate process that can only read the staging area and write the
+/// separate process that can only read the staging area and write the
 /// inactive slot. it can't touch the running slot or the superblock.
 fn run_update(st: &mut State, console: CapSlot) -> alloc::vec::Vec<u8> {
     // updates use the same shared buffer, forget the cached app
