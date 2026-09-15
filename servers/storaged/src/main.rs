@@ -398,7 +398,11 @@ fn mount(st: &mut State, cap: CapSlot, console: CapSlot) {
     banner.push(if active.num() == 1 { b'A' } else { b'B' });
     banner.extend_from_slice(b" gen ");
     push_num(&mut banner, gens[idx]);
-    banner.push(b'\n');
+    banner.extend_from_slice(b"; ");
+    push_num(&mut banner, st.roster.len() as u64);
+    banner.extend_from_slice(b" service(s); audit ");
+    push_num(&mut banner, st.audit_seq);
+    banner.extend_from_slice(b" records\n");
     say(console, &banner);
 }
 
