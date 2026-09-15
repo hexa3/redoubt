@@ -301,6 +301,7 @@ fn svc_action(console: &Console, sup: &CapSlot, verb: &[u8], name: &[u8]) -> boo
     req.extend_from_slice(verb);
     req.push(b' ');
     req.extend_from_slice(name);
+    req.truncate(38);
     match sup.call(msg::pack(&req)) {
         Ok(reply) => {
             let mut out = msg::unpack(&reply);
