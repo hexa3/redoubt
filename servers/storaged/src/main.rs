@@ -313,6 +313,8 @@ fn mount(st: &mut State, cap: CapSlot, console: CapSlot) {
             scan_audit(st, cap);
             audit_raw(st, b"superblock recovered");
             say(console, b"[storaged] superblock recovered from slots\n");
+        } else {
+            say(console, b"[storaged] superblock repair write failed\n");
         }
     }
     if !slot_validates(cap, &key, active, &st.pubkey) {
