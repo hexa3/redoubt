@@ -181,7 +181,7 @@ fn recovery_cmd(console: &Console, query: &CapSlot, sup: &CapSlot, rest: &[u8]) 
                 return console.print(b"usage: recovery status|select <a|b> confirm\n");
             }
             let (slot, confirmation) = split_cmd(tail);
-            if slot != b"a" && slot != b"b" {
+            if (slot != b"a" && slot != b"b") || confirmation.is_empty() {
                 return console.print(b"usage: recovery select <a|b> confirm\n");
             }
             let mut req = b"select-slot ".to_vec();
