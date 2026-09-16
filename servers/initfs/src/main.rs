@@ -410,6 +410,9 @@ fn run_installed_app(name: &[u8], console: CapSlot, info: CapSlot) -> alloc::vec
         Some(v) => v,
         None => return b"err: no verified app".to_vec(),
     };
+    if len == 0 || len > redoubt_crypto::layout::APP_STAGE_CAP {
+        return b"err: app bounds".to_vec();
+    }
     let digest = match app_fixed(info, b"ah ", name, 0, 32) {
         Some(v) => {
             let mut d = [0u8; 32];
