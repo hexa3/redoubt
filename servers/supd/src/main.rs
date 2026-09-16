@@ -390,7 +390,11 @@ fn handle_op(
     if req == b"update" {
         match config.call(msg::pack(b"begin-update")) {
             Ok(w) => return msg::unpack(&w),
-            Err(_) => return b"err: storage".to_vec(),
+            Err(e) => {
+                let mut v: alloc::vec::Vec<u8> = b"err: storage ".to_vec();
+                push_num(&mut v, e);
+                return v;
+            }
         }
     }
     if req == b"install-app"
@@ -399,7 +403,11 @@ fn handle_op(
     {
         match config.call(msg::pack(req)) {
             Ok(w) => return msg::unpack(&w),
-            Err(_) => return b"err: storage".to_vec(),
+            Err(e) => {
+                let mut v: alloc::vec::Vec<u8> = b"err: storage ".to_vec();
+                push_num(&mut v, e);
+                return v;
+            }
         }
     }
     b"err: op?".to_vec()
