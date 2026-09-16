@@ -169,6 +169,9 @@ fn parse_roster(payload: &[u8]) -> alloc::vec::Vec<RosterEntry> {
     let mut out = alloc::vec::Vec::new();
     for line in payload.split(|&b| b == b'\n') {
         let line = trim(line);
+        if line.is_empty() || line[0] == b'#' {
+            continue;
+        }
         if let Some(rest) = strip_prefix(line, b"service ") {
             let parts: alloc::vec::Vec<&[u8]> = rest
                 .split(|&b| b == b' ')
