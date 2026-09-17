@@ -96,6 +96,7 @@ pub fn dispatch(frame_ptr: *mut TrapFrame) -> *mut TrapFrame {
     let tid = match sched::current() {
         Some(t) => t,
         None => {
+            kprintln!("[redoubt] BUG: syscall with no current task");
             return frame_ptr;
         }
     };
