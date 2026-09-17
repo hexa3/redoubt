@@ -311,6 +311,9 @@ pub fn wait() -> Result<(u64, u64), u64> {
 
 /// wait until this exact child exits, then reap it
 pub fn wait_for(tid: u64) -> Result<(u64, u64), u64> {
+    if tid == 0 {
+        return Err(5); // E_BAD_ARG: task id zero means wait for any
+    }
     let r = unsafe { sys::raw_full(sys::SYS_WAIT, 0, tid, 0, 0, 0, 0) };
     if r.rax == 0 {
         Ok((r.a0, r.a1))
