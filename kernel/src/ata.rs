@@ -182,6 +182,9 @@ impl Drive {
     }
 
     fn write_sectors(&self, lba: u64, count: u16, buf: &[u8]) -> Result<(), AtaError> {
+        if buf.len() < count as usize * 512 {
+            return Err(AtaError::BadArgs);
+        }
         self.setup_lba48(lba, count)?;
         self.p_out(7, 0x34); // WRITE SECTORS EXT
 
