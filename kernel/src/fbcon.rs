@@ -134,6 +134,10 @@ pub fn write_bytes(bytes: &[u8]) {
                 if cur.0 > 0 {
                     cur.0 -= 1;
                     s.draw_char(cur.1, cur.0, b' ');
+                } else if cur.1 > 0 {
+                    cur.1 -= 1;
+                    cur.0 = s.cols - 1;
+                    s.draw_char(cur.1, cur.0, b' ');
                 }
             }
             _ => {
