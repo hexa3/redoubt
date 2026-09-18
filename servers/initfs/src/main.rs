@@ -344,7 +344,7 @@ fn handle_chunk(req: &[u8]) -> alloc::vec::Vec<u8> {
         .and_then(|s| s.parse().ok())
     {
         Some(o) => o,
-        None => return b"err: bad".to_vec(),
+        None => return b"err: bad offset".to_vec(),
     };
     let Some(elf) = lookup(name) else {
         return b"err: no such program".to_vec();
