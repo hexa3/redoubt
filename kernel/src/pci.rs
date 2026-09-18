@@ -26,3 +26,31 @@ pub fn read32(f: Function, off: u8) -> u32 {
     }
 }
 
+/// first function with a matching class/subclass/prog-if
+pub fn find_class(class: u8, subclass: u8, prog_if: u8) -> Option<Function> {
+    // todo: this walks all 256 buses every time, could follow the bridges instead
+    for bus in 0..=255u8 {
+        for dev in 0..32u8 {
+            for func in 0..8u8 {
+                let f = Function { bus, dev, func };
+                let id = read32(f, 0x00);
+                if id & 0xffff == 0xffff {
+                    if func == 0 {
+                        break; // nothing in this slot
+                    }
+                    continue;
+                }
+                let cls = read32(f, 0x08);
+                if (cls >> 24) as u8 == class
+                    && (cls >> 16) as u8 == subclass
+                    && (cls >> 8) as u8 == prog_if
+                {
+                    return Some(f);
+                }
+                // header type bit 7: multi function device
+            }
+        }
+    }
+    None
+}
+
