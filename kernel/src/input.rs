@@ -244,6 +244,9 @@ pub fn request_read(tid: usize, cr3: x86_64::PhysAddr, buf: u64, len: usize) -> 
         return ReadOutcome::BadArgs;
     }
     // the buffer has to be mapped before we ever wait on it
+    if crate::paging::translate(cr3, x86_64::VirtAddr::new(buf)).is_none() {
+        return ReadOutcome::BadArgs;
+    }
 
     let mut q = QUEUE.lock();
     if q.is_empty() {
