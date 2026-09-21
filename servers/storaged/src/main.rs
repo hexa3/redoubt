@@ -389,6 +389,10 @@ fn mount(st: &mut State, cap: CapSlot, console: CapSlot) {
         } else {
             scan_audit(st, cap);
             audit_raw(st, b"cfg tamper ignored");
+            say(
+                console,
+                b"[storaged] config blob corrupt: defaults in effect\n",
+            );
         }
     }
 
