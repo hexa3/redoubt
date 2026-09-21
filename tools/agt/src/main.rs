@@ -547,7 +547,7 @@ fn cmd_inspect(args: &[String]) -> Result<(), String> {
         }
     }
 
-    for app_slot in 0..0u8 {
+    for app_slot in 0..layout::APP_SLOTS as u8 {
         let Some(lba) = layout::app_slot_lba(app_slot) else {
             continue;
         };
