@@ -481,6 +481,9 @@ pub fn try_wait() -> Result<Option<(u64, u64)>, u64> {
 
 /// read disk sectors through a block cap. max 8 sectors per call
 pub fn block_read(cap: CapSlot, lba: u64, count: u16, buf: &mut [u8]) -> Result<(), u64> {
+    if buf.len() < count as usize * 512 || count > 8 || count == 0 {
+        return Err(5); // E_BAD_ARG
+    }
     let r = unsafe {
         sys::raw_full(
             sys::SYS_BLOCK_READ,
