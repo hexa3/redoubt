@@ -1,6 +1,6 @@
 //! pci config space through the old 0xCF8/0xCFC ports.
-//! only the first 256 bytes of every function, should be enough to find
-//! the storage controller.
+//! covers the first 256 bytes of every function, that's all the storage
+//! drivers need (ids, class codes, BARs and the command register).
 
 use x86_64::instructions::port::Port;
 
@@ -23,6 +23,13 @@ pub fn read32(f: Function, off: u8) -> u32 {
     unsafe {
         Port::<u32>::new(0xCF8).write(address(f, off));
         Port::<u32>::new(0xCFC).read()
+    }
+}
+
+pub fn write32(f: Function, off: u8, val: u32) {
+    unsafe {
+        Port::<u32>::new(0xCF8).write(address(f, off));
+        Port::<u32>::new(0xCFC).write(val);
     }
 }
 
@@ -65,3 +72,14 @@ pub fn memory_bar(f: Function, n: u8) -> Option<u64> {
     (base != 0).then_some(base)
 }
 
+/// turn on memory decoding and bus mastering (DMA), turn off old INTx:
+/// the drivers here poll. firmware usually turns bus mastering off at
+/// ExitBootServices.
+pub fn enable_mmio_dma(f: Function) {
+    const MEM: u32 = 1 << 1;
+    const BUS_MASTER: u32 = 1 << 2;
+    let cmd = read32(f, 0x04);
+    // keep the low 16 bits (command), never write status bits back as 1s
+    let new = cmd | MEM | BUS_MASTER;
+    write32(f, 0x04, new);
+}
