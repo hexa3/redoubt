@@ -1205,6 +1205,11 @@ fn handle_query(st: &mut State, console: CapSlot, req: &[u8]) -> alloc::vec::Vec
         audit_raw(st, trim(rest));
         return b"ok".to_vec();
     }
+    if req == b"id" {
+        let mut v = b"id=".to_vec();
+        v.extend_from_slice(&st.device_id);
+        return v;
+    }
     if req == b"slot" {
         return slot_status_text(st);
     }
