@@ -14,6 +14,7 @@ mod gdt;
 mod heap;
 mod input;
 mod interrupts;
+mod nvme;
 mod paging;
 mod pci;
 mod sched;
@@ -75,6 +76,7 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
     kprintln!("[redoubt] init: ata");
     let disks = ata::init();
     kprintln!("[redoubt] ata: {disks} disk(s) present");
+    nvme::init();
 
     kprintln!("[redoubt] init: cr0/efer");
     enable_write_protect_and_nxe();
