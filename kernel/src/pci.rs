@@ -55,6 +55,9 @@ pub fn find_class(class: u8, subclass: u8, prog_if: u8) -> Option<Function> {
                     return Some(f);
                 }
                 // header type bit 7: multi function device
+                if func == 0 && read32(f, 0x0C) & (0x80 << 16) == 0 {
+                    break;
+                }
             }
         }
     }
