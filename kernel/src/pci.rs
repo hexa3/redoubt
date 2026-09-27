@@ -81,8 +81,9 @@ pub fn memory_bar(f: Function, n: u8) -> Option<u64> {
 pub fn enable_mmio_dma(f: Function) {
     const MEM: u32 = 1 << 1;
     const BUS_MASTER: u32 = 1 << 2;
+    const INTX_DISABLE: u32 = 1 << 10;
     let cmd = read32(f, 0x04);
     // keep the low 16 bits (command), never write status bits back as 1s
-    let new = cmd | MEM | BUS_MASTER;
+    let new = (cmd & 0xffff) | MEM | BUS_MASTER | INTX_DISABLE;
     write32(f, 0x04, new);
 }
