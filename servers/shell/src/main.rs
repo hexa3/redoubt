@@ -364,14 +364,14 @@ fn split_cmd(line: &[u8]) -> (&[u8], &[u8]) {
 
 fn trim(mut s: &[u8]) -> &[u8] {
     while let Some(&f) = s.first() {
-        if f == b' ' {
+        if f == b' ' || f == b'\t' {
             s = &s[1..];
         } else {
             break;
         }
     }
     while let Some(&l) = s.last() {
-        if l == b' ' {
+        if l == b' ' || l == b'\t' {
             s = &s[..s.len() - 1];
         } else {
             break;
