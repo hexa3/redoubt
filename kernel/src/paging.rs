@@ -127,7 +127,10 @@ static ADDRESS_SPACES: spin::Mutex<Vec<PhysAddr>> = spin::Mutex::new(Vec::new())
 static KSTACKS: spin::Mutex<Vec<(u64, PhysAddr, u64)>> = spin::Mutex::new(Vec::new());
 
 pub fn register_address_space(pml4: PhysAddr) {
-    ADDRESS_SPACES.lock().push(pml4);
+    let mut spaces = ADDRESS_SPACES.lock();
+    if !spaces.contains(&pml4) {
+        spaces.push(pml4);
+    }
 }
 
 /// switch back to the kernel's own address space (registered first at boot)
