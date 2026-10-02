@@ -13,6 +13,7 @@ const REG_CSTS: u64 = 0x1C;
 
 const CC_EN: u32 = 1;
 const CSTS_RDY: u32 = 1;
+const CSTS_CFS: u32 = 1 << 1;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NvmeError {
@@ -39,6 +40,9 @@ impl Controller {
     fn wait_ready(&self, want: bool) -> Result<(), NvmeError> {
         loop {
             let csts = self.r32(REG_CSTS);
+            if csts & CSTS_CFS != 0 && want {
+                return Err(NvmeError::Status(0xffff));
+            }
             if (csts & CSTS_RDY != 0) == want {
                 return Ok(());
             }
