@@ -145,7 +145,12 @@ impl Drive {
             | ((id[101] as u64) << 16)
             | ((id[102] as u64) << 32)
             | ((id[103] as u64) << 48);
-        Some(Drive { sectors: lba48, ..d })
+        let sectors = if lba48 == 0 {
+            id[60] as u64 | ((id[61] as u64) << 16)
+        } else {
+            lba48
+        };
+        Some(Drive { sectors, ..d })
     }
 
     fn flush(&self) -> Result<(), AtaError> {
