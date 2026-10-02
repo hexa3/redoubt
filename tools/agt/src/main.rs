@@ -492,7 +492,10 @@ fn cmd_apppack(args: &[String]) -> Result<(), String> {
     if corrupt {
         println!("staged CORRUPTED app '{name}' v{version} ({sha_hex}) - device must reject");
     } else {
-        println!("staged app '{name}' v{version}");
+        println!(
+            "staged app '{name}' v{version}, {} bytes, sha {sha_hex}",
+            payload.len()
+        );
     }
     Ok(())
 }
