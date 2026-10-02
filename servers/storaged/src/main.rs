@@ -1075,6 +1075,7 @@ fn run_update(st: &mut State, console: CapSlot) -> alloc::vec::Vec<u8> {
             Err(_) => break 0xFFFF,
         }
         if redoubt_userlib::ticks() >= deadline {
+            let _ = redoubt_userlib::kill(child);
             break 0xFFFE;
         }
         if redoubt_userlib::sleep(10).is_err() {
