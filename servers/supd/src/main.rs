@@ -197,7 +197,15 @@ fn spawn_service(
     let name = services[idx].name.as_bytes().to_vec();
     let elf = match fetch_program(fs, &name) {
         Ok(e) => e,
-        Err(_) => return false,
+        Err(e) => {
+            let mut line: alloc::vec::Vec<u8> = b"[supd] fetch '".to_vec();
+            line.extend_from_slice(&name);
+            line.extend_from_slice(b"' errno ");
+            push_num(&mut line, e);
+            line.push(b'\n');
+            say(console, &line);
+            return false;
+        }
     };
     // spawn masks only ever shrink: children get our
     // console (write only, can't pass it on) and the query endpoint
