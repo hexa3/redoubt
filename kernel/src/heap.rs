@@ -7,7 +7,7 @@ use linked_list_allocator::LockedHeap;
 static ALLOCATOR: LockedHeap = LockedHeap::empty();
 
 pub const HEAP_BASE: u64 = 0x0000_7000_0000_0000;
-const HEAP_BYTES: u64 = 16 * 1024 * 1024;
+const HEAP_BYTES: u64 = 8 * 1024 * 1024;
 
 pub fn init() {
     let pages = HEAP_BYTES / 4096;
