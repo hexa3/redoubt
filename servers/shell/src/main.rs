@@ -382,6 +382,10 @@ fn trim(mut s: &[u8]) -> &[u8] {
 
 fn push_num(out: &mut alloc::vec::Vec<u8>, v: u64) {
     let mut v = v;
+    if v == 0 {
+        out.push(b'0');
+        return;
+    }
     let mut digits = [0u8; 20];
     let mut n = 0;
     while v > 0 {
