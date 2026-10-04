@@ -321,7 +321,10 @@ fn lookup(name: &[u8]) -> Option<&'static [u8]> {
 
 fn fetch_meta(name: &[u8]) -> alloc::vec::Vec<u8> {
     let Some(_elf) = lookup(name) else {
-        return b"err: no such program".to_vec();
+        let mut out = b"err: no such program '".to_vec();
+        out.extend_from_slice(name);
+        out.push(b'\'');
+        return out;
     };
     let mut out = b"len ".to_vec();
     push_num(&mut out, lookup(name).unwrap().len() as u64);
@@ -365,7 +368,10 @@ fn handle_chunk(req: &[u8]) -> alloc::vec::Vec<u8> {
 /// we spawn are the same static slice we hashed.
 fn run_program(name: &[u8], console: CapSlot) -> alloc::vec::Vec<u8> {
     let Some(elf) = lookup(name) else {
-        return b"err: no such program".to_vec();
+        let mut out = b"err: no such program '".to_vec();
+        out.extend_from_slice(name);
+        out.push(b'\'');
+        return out;
     };
     match redoubt_userlib::spawn(elf, &[(console, redoubt_userlib::R_WRITE)]) {
         Ok(tid) => match redoubt_userlib::wait_for(tid) {
