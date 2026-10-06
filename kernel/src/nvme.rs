@@ -1,7 +1,15 @@
-//! nvme driver: one controller, polling.
+//! polling nvme driver: one controller, namespace 1, one io queue pair.
+//!
+//! like the ata driver this is dumb on purpose: no interrupts (INTx is
+//! off and no MSI is set up), i just poll the completion queue phase bit,
+//! and there's a single 4 KiB bounce buffer for data. all of it runs with
+//! interrupts off inside syscalls.
+//!
+//! only `block.rs` gets the raw namespace from here.
 
 use core::ptr::{read_volatile, write_volatile};
 
+use spin::Mutex;
 use x86_64::PhysAddr;
 
 use crate::kprintln;
@@ -10,20 +18,85 @@ use crate::paging::phys_to_virt;
 const REG_CAP: u64 = 0x00;
 const REG_CC: u64 = 0x14;
 const REG_CSTS: u64 = 0x1C;
+const REG_AQA: u64 = 0x24;
+const REG_ASQ: u64 = 0x28;
+const REG_ACQ: u64 = 0x30;
 
 const CC_EN: u32 = 1;
 const CSTS_RDY: u32 = 1;
 const CSTS_CFS: u32 = 1 << 1;
 
+
+/// entries per queue (also limited by CAP.MQES)
+const QDEPTH: u16 = 16;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NvmeError {
+    NoController,
     Status(u16),
     Unsupported,
+    OutOfMemory,
+}
+
+struct Queue {
+    qid: u16,
+    size: u16,
+    sq: u64, // kernel VA of the submission ring
+    sq_phys: u64,
+    cq: u64, // kernel VA of the completion ring
+    cq_phys: u64,
+    sq_tail: u16,
+    cq_head: u16,
+    phase: bool,
+}
+
+impl Queue {
+    fn new(qid: u16, size: u16) -> Result<Queue, NvmeError> {
+        let sq_phys = alloc_zeroed_page()?;
+        let cq_phys = alloc_zeroed_page()?;
+        Ok(Queue {
+            qid,
+            size,
+            sq: phys_to_virt(PhysAddr::new(sq_phys)).as_u64(),
+            sq_phys,
+            cq: phys_to_virt(PhysAddr::new(cq_phys)).as_u64(),
+            cq_phys,
+            sq_tail: 0,
+            cq_head: 0,
+            phase: true,
+        })
+    }
+}
+
+fn alloc_zeroed_page() -> Result<u64, NvmeError> {
+    let p = crate::frame::alloc_frames(1).ok_or(NvmeError::OutOfMemory)?;
+    unsafe { core::ptr::write_bytes(phys_to_virt(p).as_mut_ptr::<u8>(), 0, 4096) };
+    Ok(p.as_u64())
 }
 
 pub struct Controller {
     regs: u64,
     doorbell_stride: u64,
+    admin: Queue,
+    io: Option<Queue>,
+    next_cid: u16,
+    buf: u64,
+    buf_phys: u64,
+    /// namespace 1 size in 512 byte sectors
+    pub sectors: u64,
+}
+
+// the raw pointers in here only get touched while holding the driver mutex
+unsafe impl Send for Controller {}
+
+#[derive(Default, Clone, Copy)]
+struct Command {
+    opcode: u8,
+    nsid: u32,
+    prp1: u64,
+    cdw10: u32,
+    cdw11: u32,
+    cdw12: u32,
 }
 
 impl Controller {
@@ -35,6 +108,10 @@ impl Controller {
     }
     fn r64(&self, off: u64) -> u64 {
         self.r32(off) as u64 | (self.r32(off + 4) as u64) << 32
+    }
+    fn w64(&self, off: u64, v: u64) {
+        self.w32(off, v as u32);
+        self.w32(off + 4, (v >> 32) as u32);
     }
 
     fn wait_ready(&self, want: bool) -> Result<(), NvmeError> {
@@ -50,17 +127,80 @@ impl Controller {
         }
     }
 
+    /// submit `cmd` on the admin (`io == false`) or io queue and wait for
+    /// its completion. returns completion dword 0
+    fn exec(&mut self, io: bool, cmd: Command) -> Result<u32, NvmeError> {
+        let cid = self.next_cid;
+        self.next_cid = self.next_cid.wrapping_add(1);
+        let stride = self.doorbell_stride;
+        let regs = self.regs;
+        let q = if io {
+            self.io.as_mut().ok_or(NvmeError::NoController)?
+        } else {
+            &mut self.admin
+        };
+
+        let mut sqe = [0u32; 16];
+        sqe[0] = cmd.opcode as u32 | (cid as u32) << 16;
+        sqe[1] = cmd.nsid;
+        sqe[6] = cmd.prp1 as u32;
+        sqe[7] = (cmd.prp1 >> 32) as u32;
+        sqe[10] = cmd.cdw10;
+        sqe[11] = cmd.cdw11;
+        sqe[12] = cmd.cdw12;
+        let slot = (q.sq + q.sq_tail as u64 * 64) as *mut u32;
+        for (i, dw) in sqe.iter().enumerate() {
+            unsafe { write_volatile(slot.add(i), *dw) };
+        }
+        q.sq_tail = (q.sq_tail + 1) % q.size;
+        core::sync::atomic::fence(core::sync::atomic::Ordering::SeqCst);
+        let sq_doorbell = regs + 0x1000 + (2 * q.qid as u64) * stride;
+        unsafe { write_volatile(sq_doorbell as *mut u32, q.sq_tail as u32) };
+
+        let cqe = (q.cq + q.cq_head as u64 * 16) as *const u32;
+        loop {
+            let dw3 = unsafe { read_volatile(cqe.add(3)) };
+            if (dw3 >> 16 & 1 != 0) == q.phase {
+                let dw0 = unsafe { read_volatile(cqe) };
+                let status = (dw3 >> 17) as u16 & 0x7fff;
+                q.cq_head += 1;
+                if q.cq_head == q.size {
+                    q.cq_head = 0;
+                    q.phase = !q.phase;
+                }
+                let cq_doorbell = regs + 0x1000 + (2 * q.qid as u64 + 1) * stride;
+                unsafe { write_volatile(cq_doorbell as *mut u32, q.cq_head as u32) };
+                return if status == 0 {
+                    Ok(dw0)
+                } else {
+                    Err(NvmeError::Status(status))
+                };
+            }
+            core::hint::spin_loop();
+        }
+    }
+
     fn bring_up(regs: u64) -> Result<Controller, NvmeError> {
         let mut c = Controller {
             regs,
             doorbell_stride: 4,
+            admin: Queue::new(0, 2)?,
+            io: None,
+            next_cid: 0,
+            buf: 0,
+            buf_phys: 0,
+            sectors: 0,
         };
         let cap = c.r64(REG_CAP);
+        // MQES is "entries - 1" in 16 bits, 0xFFFF (65536 entries) is common
+        // on real drives. widen it before adding 1
         c.doorbell_stride = 4 << ((cap >> 32) & 0xf);
         if cap >> 37 & 1 == 0 || (cap >> 48) & 0xf != 0 {
             // no nvm command set, or no 4 KiB pages
             return Err(NvmeError::Unsupported);
         }
+        let qsize = QDEPTH;
+        c.admin.size = qsize;
 
         // reset: the firmware's own driver left the controller running
         let cc = c.r32(REG_CC);
@@ -68,13 +208,20 @@ impl Controller {
             c.w32(REG_CC, cc & !CC_EN);
         }
 
+        c.w32(REG_AQA, ((qsize as u32 - 1) << 16) | (qsize as u32 - 1));
+        c.w64(REG_ASQ, c.admin.sq_phys);
+        c.w64(REG_ACQ, c.admin.cq_phys);
         // IOCQES=16B (2^4), IOSQES=64B (2^6), MPS=4KiB, nvm command set
         c.w32(REG_CC, (4 << 20) | (6 << 16) | CC_EN);
         c.wait_ready(true)?;
+
         Ok(c)
     }
 }
 
+pub static CONTROLLER: Mutex<Option<Controller>> = Mutex::new(None);
+
+/// find the first nvme controller and set it up
 pub fn init() -> bool {
     // class 01 (storage), subclass 08 (NVM), prog-if 02 (NVMe)
     let Some(f) = crate::pci::find_class(0x01, 0x08, 0x02) else {
@@ -86,8 +233,14 @@ pub fn init() -> bool {
     crate::pci::enable_mmio_dma(f);
     let regs = phys_to_virt(PhysAddr::new(bar));
     match Controller::bring_up(regs.as_u64()) {
-        Ok(_) => {
-            kprintln!("[redoubt] nvme {:02x}:{:02x}.{}: controller enabled", f.bus, f.dev, f.func);
+        Ok(c) => {
+            kprintln!(
+                "[redoubt] nvme {:02x}:{:02x}.{}: controller up, admin queues ok",
+                f.bus,
+                f.dev,
+                f.func
+            );
+            *CONTROLLER.lock() = Some(c);
             true
         }
         Err(e) => {
