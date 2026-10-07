@@ -26,6 +26,7 @@ const CC_EN: u32 = 1;
 const CSTS_RDY: u32 = 1;
 const CSTS_CFS: u32 = 1 << 1;
 
+const OP_ADMIN_IDENTIFY: u8 = 0x06;
 
 /// entries per queue (also limited by CAP.MQES)
 const QDEPTH: u16 = 16;
@@ -215,6 +216,27 @@ impl Controller {
         c.w32(REG_CC, (4 << 20) | (6 << 16) | CC_EN);
         c.wait_ready(true)?;
 
+        c.buf_phys = alloc_zeroed_page()?;
+        c.buf = phys_to_virt(PhysAddr::new(c.buf_phys)).as_u64();
+
+        // identify namespace 1: size and lba format
+        c.exec(
+            false,
+            Command {
+                opcode: OP_ADMIN_IDENTIFY,
+                nsid: 1,
+                prp1: c.buf_phys,
+                cdw10: 0, // CNS 0: namespace
+                ..Command::default()
+            },
+        )?;
+        let id = unsafe { core::slice::from_raw_parts(c.buf as *const u8, 4096) };
+        let nsze = u64::from_le_bytes(id[0..8].try_into().unwrap());
+        let flbas = (id[26] & 0x0f) as usize;
+        let lbaf = u32::from_le_bytes(id[128 + 4 * flbas..132 + 4 * flbas].try_into().unwrap());
+        let lbads = (lbaf >> 16) & 0xff;
+        c.sectors = nsze;
+
         Ok(c)
     }
 }
@@ -234,12 +256,7 @@ pub fn init() -> bool {
     let regs = phys_to_virt(PhysAddr::new(bar));
     match Controller::bring_up(regs.as_u64()) {
         Ok(c) => {
-            kprintln!(
-                "[redoubt] nvme {:02x}:{:02x}.{}: controller up, admin queues ok",
-                f.bus,
-                f.dev,
-                f.func
-            );
+            kprintln!("[redoubt] nvme: namespace 1, {} MiB", c.sectors / 2048);
             *CONTROLLER.lock() = Some(c);
             true
         }
