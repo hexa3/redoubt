@@ -208,6 +208,7 @@ impl Controller {
         if cc & CC_EN != 0 {
             c.w32(REG_CC, cc & !CC_EN);
         }
+        c.wait_ready(false)?;
 
         c.w32(REG_AQA, ((qsize as u32 - 1) << 16) | (qsize as u32 - 1));
         c.w64(REG_ASQ, c.admin.sq_phys);
