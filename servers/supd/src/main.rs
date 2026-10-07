@@ -97,7 +97,7 @@ fn load_roster(query: CapSlot, out: &mut alloc::vec::Vec<Service>) {
             .unwrap_or(0),
         Err(_) => 0,
     };
-    for i in 0..count {
+    for i in 0..count.min(MAX_SERVICES) {
         let mut req: alloc::vec::Vec<u8> = b"roster ".to_vec();
         push_num(&mut req, i as u64);
         if let Ok(w) = query.call(msg::pack(&req)) {
