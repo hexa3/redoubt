@@ -26,6 +26,8 @@ const CC_EN: u32 = 1;
 const CSTS_RDY: u32 = 1;
 const CSTS_CFS: u32 = 1 << 1;
 
+const OP_ADMIN_CREATE_SQ: u8 = 0x01;
+const OP_ADMIN_CREATE_CQ: u8 = 0x05;
 const OP_ADMIN_IDENTIFY: u8 = 0x06;
 
 /// entries per queue (also limited by CAP.MQES)
@@ -238,6 +240,31 @@ impl Controller {
         let lbads = (lbaf >> 16) & 0xff;
         c.sectors = nsze;
 
+        // one io queue pair, polled (interrupts off on the CQ)
+        let io = Queue::new(1, qsize)?;
+        let (cq_phys, sq_phys) = (io.cq_phys, io.sq_phys);
+        let size_qid = ((qsize as u32 - 1) << 16) | 1;
+        c.exec(
+            false,
+            Command {
+                opcode: OP_ADMIN_CREATE_CQ,
+                prp1: cq_phys,
+                cdw10: size_qid,
+                cdw11: 1, // physically contiguous, no interrupts
+                ..Command::default()
+            },
+        )?;
+        c.exec(
+            false,
+            Command {
+                opcode: OP_ADMIN_CREATE_SQ,
+                prp1: sq_phys,
+                cdw10: size_qid,
+                cdw11: (1 << 16) | 1, // CQ 1, physically contiguous
+                ..Command::default()
+            },
+        )?;
+        c.io = Some(io);
         Ok(c)
     }
 }
