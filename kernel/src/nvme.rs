@@ -29,6 +29,8 @@ const CSTS_CFS: u32 = 1 << 1;
 const OP_ADMIN_CREATE_SQ: u8 = 0x01;
 const OP_ADMIN_CREATE_CQ: u8 = 0x05;
 const OP_ADMIN_IDENTIFY: u8 = 0x06;
+const OP_FLUSH: u8 = 0x00;
+const OP_WRITE: u8 = 0x01;
 const OP_READ: u8 = 0x02;
 
 /// entries per queue (also limited by CAP.MQES)
@@ -272,11 +274,11 @@ impl Controller {
         Ok(c)
     }
 
-    fn rw(&mut self, lba: u64, count: u16) -> Result<(), NvmeError> {
+    fn rw(&mut self, write: bool, lba: u64, count: u16) -> Result<(), NvmeError> {
         self.exec(
             true,
             Command {
-                opcode: OP_READ,
+                opcode: if write { OP_WRITE } else { OP_READ },
                 nsid: 1,
                 prp1: self.buf_phys,
                 cdw10: lba as u32,
@@ -292,7 +294,7 @@ impl Controller {
         let mut done = 0u16;
         while done < count {
             let n = (count - done).min(CHUNK);
-            self.rw(lba + done as u64, n)?;
+            self.rw(false, lba + done as u64, n)?;
             let bytes = n as usize * 512;
             let src = unsafe { core::slice::from_raw_parts(self.buf as *const u8, bytes) };
             let off = done as usize * 512;
@@ -300,6 +302,30 @@ impl Controller {
             done += n;
         }
         Ok(())
+    }
+
+    pub fn write(&mut self, lba: u64, count: u16, buf: &[u8]) -> Result<(), NvmeError> {
+        check(self.sectors, lba, count, buf.len())?;
+        let mut done = 0u16;
+        while done < count {
+            let n = (count - done).min(CHUNK);
+            let bytes = n as usize * 512;
+            let off = done as usize * 512;
+            let dst = unsafe { core::slice::from_raw_parts_mut(self.buf as *mut u8, bytes) };
+            dst.copy_from_slice(&buf[off..off + bytes]);
+            self.rw(true, lba + done as u64, n)?;
+            done += n;
+        }
+        // same as the ata path: data is actually on the disk when this returns
+        self.exec(
+            true,
+            Command {
+                opcode: OP_FLUSH,
+                nsid: 1,
+                ..Command::default()
+            },
+        )
+        .map(|_| ())
     }
 }
 
