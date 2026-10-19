@@ -29,9 +29,12 @@ const CSTS_CFS: u32 = 1 << 1;
 const OP_ADMIN_CREATE_SQ: u8 = 0x01;
 const OP_ADMIN_CREATE_CQ: u8 = 0x05;
 const OP_ADMIN_IDENTIFY: u8 = 0x06;
+const OP_READ: u8 = 0x02;
 
 /// entries per queue (also limited by CAP.MQES)
 const QDEPTH: u16 = 16;
+/// sectors per command: one bounce page of 512 byte blocks
+const CHUNK: u16 = 8; // todo: prp lists
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NvmeError {
@@ -39,6 +42,7 @@ pub enum NvmeError {
     Status(u16),
     Unsupported,
     OutOfMemory,
+    BadArgs,
 }
 
 struct Queue {
@@ -267,6 +271,44 @@ impl Controller {
         c.io = Some(io);
         Ok(c)
     }
+
+    fn rw(&mut self, lba: u64, count: u16) -> Result<(), NvmeError> {
+        self.exec(
+            true,
+            Command {
+                opcode: OP_READ,
+                nsid: 1,
+                prp1: self.buf_phys,
+                cdw10: lba as u32,
+                cdw11: (lba >> 32) as u32,
+                cdw12: count as u32 - 1,
+            },
+        )
+        .map(|_| ())
+    }
+
+    pub fn read(&mut self, lba: u64, count: u16, buf: &mut [u8]) -> Result<(), NvmeError> {
+        check(self.sectors, lba, count, buf.len())?;
+        let mut done = 0u16;
+        while done < count {
+            let n = (count - done).min(CHUNK);
+            self.rw(lba + done as u64, n)?;
+            let bytes = n as usize * 512;
+            let src = unsafe { core::slice::from_raw_parts(self.buf as *const u8, bytes) };
+            let off = done as usize * 512;
+            buf[off..off + bytes].copy_from_slice(src);
+            done += n;
+        }
+        Ok(())
+    }
+}
+
+fn check(sectors: u64, lba: u64, count: u16, _len: usize) -> Result<(), NvmeError> {
+    let end = lba.checked_add(count as u64).ok_or(NvmeError::BadArgs)?;
+    if count == 0 || end > sectors {
+        return Err(NvmeError::BadArgs);
+    }
+    Ok(())
 }
 
 pub static CONTROLLER: Mutex<Option<Controller>> = Mutex::new(None);
