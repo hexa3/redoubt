@@ -388,6 +388,9 @@ fn handle_op(
         if let Some(idx) = find_service(services, name) {
             services[idx].restart = true;
             services[idx].failures = 0;
+            if matches!(services[idx].state, SvcState::Running(_)) {
+                return b"ok already-up".to_vec();
+            }
             if spawn_service(idx, services, console, fs, query) {
                 return b"ok started".to_vec();
             }
