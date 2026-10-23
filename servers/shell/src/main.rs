@@ -105,6 +105,7 @@ fn execute(
             }
             let mut req: alloc::vec::Vec<u8> = b"get ".to_vec();
             req.extend_from_slice(rest);
+            req.truncate(38);
             call_print(console, query, &req)
         }
         b"audit" => audit_cmd(console, query),
