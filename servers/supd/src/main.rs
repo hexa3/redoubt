@@ -135,14 +135,14 @@ fn strip_prefix<'a>(s: &'a [u8], p: &[u8]) -> Option<&'a [u8]> {
 
 fn trim(mut s: &[u8]) -> &[u8] {
     while let Some(&f) = s.first() {
-        if f == b' ' || f == b'\t' {
+        if f == b' ' || f == b'\t' || f == b'\r' {
             s = &s[1..];
         } else {
             break;
         }
     }
     while let Some(&l) = s.last() {
-        if l == b' ' || l == b'\t' {
+        if l == b' ' || l == b'\t' || l == b'\r' {
             s = &s[..s.len() - 1];
         } else {
             break;
