@@ -21,11 +21,15 @@ fn main() -> ! {
     // say hi in the audit log (if it works)
     let _ = query.call(msg::pack(b"log heart started"));
 
+    let mut beats: u64 = 0;
     loop {
         // ping: storaged tells us the active slot back;
         // storaged dying shouldnt kill us.
         let _ = query.call(msg::pack(b"slot"));
-        let line: alloc::vec::Vec<u8> = b"[heart] beat\n".to_vec();
+        beats += 1;
+        let mut line: alloc::vec::Vec<u8> = b"[heart] beat ".to_vec();
+        push_num(&mut line, beats);
+        line.push(b'\n');
         if !redoubt_userlib::print_split(console, &line) {
             sys::exit(9); // console lost
         }
