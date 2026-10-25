@@ -1227,7 +1227,7 @@ fn block_io(frame_ptr: *mut TrapFrame, tid: usize, a: [u64; 6], write: bool) -> 
             return frame_ptr;
         };
         sector_buf[..bytes].copy_from_slice(&data);
-        match crate::ata::write_sectors(disk, lba, count, &sector_buf[..bytes]) {
+        match crate::block::write_sectors(disk, lba, count, &sector_buf[..bytes]) {
             Ok(()) => {
                 let f = unsafe { &mut *frame_ptr };
                 f.rax = E_OK;
@@ -1238,7 +1238,7 @@ fn block_io(frame_ptr: *mut TrapFrame, tid: usize, a: [u64; 6], write: bool) -> 
             }
         }
     } else {
-        match crate::ata::read_sectors(disk, lba, count, &mut sector_buf[..bytes]) {
+        match crate::block::read_sectors(disk, lba, count, &mut sector_buf[..bytes]) {
             Ok(()) => {
                 if copy_to_user(cr3, buf, &sector_buf[..bytes]) {
                     let f = unsafe { &mut *frame_ptr };
