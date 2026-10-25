@@ -329,9 +329,9 @@ impl Controller {
     }
 }
 
-fn check(sectors: u64, lba: u64, count: u16, _len: usize) -> Result<(), NvmeError> {
+fn check(sectors: u64, lba: u64, count: u16, len: usize) -> Result<(), NvmeError> {
     let end = lba.checked_add(count as u64).ok_or(NvmeError::BadArgs)?;
-    if count == 0 || end > sectors {
+    if count == 0 || end > sectors || len < count as usize * 512 {
         return Err(NvmeError::BadArgs);
     }
     Ok(())
