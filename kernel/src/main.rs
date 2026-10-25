@@ -5,6 +5,7 @@
 extern crate alloc;
 
 mod ata;
+mod block;
 mod caps;
 mod console;
 mod fbcon;
@@ -73,10 +74,9 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
     gdt::init();
     kprintln!("[redoubt] init: idt+pit");
     interrupts::init();
-    kprintln!("[redoubt] init: ata");
-    let disks = ata::init();
-    kprintln!("[redoubt] ata: {disks} disk(s) present");
-    nvme::init();
+    kprintln!("[redoubt] init: storage");
+    let disks = block::init();
+    kprintln!("[redoubt] storage: {disks} disk(s) present");
 
     kprintln!("[redoubt] init: cr0/efer");
     enable_write_protect_and_nxe();
@@ -146,16 +146,16 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
             rights: R_WRITE | R_GRANT
         },
     ];
-    if ata::drive_present(1) {
+    if block::drive_present(1) {
         initfs_caps.push(Cap::Block {
             disk: 1,
             lba_start: 0,
-            lbas: ata::drive_sectors(1),
+            lbas: block::drive_sectors(1),
             rights: R_READ | R_WRITE | R_GRANT,
         });
         kprintln!(
             "[redoubt] initfs holds block cap for disk 1 ({} sectors)",
-            ata::drive_sectors(1)
+            block::drive_sectors(1)
         );
     }
 
