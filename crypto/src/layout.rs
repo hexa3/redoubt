@@ -132,6 +132,10 @@ pub fn parse_superblock(sb: &[u8]) -> Option<(Option<SlotId>, u64, u64)> {
     if sb.len() < SECTOR || &sb[0..8] != SB_MAGIC {
         return None;
     }
+    let version = u32::from_le_bytes(sb[8..12].try_into().ok()?);
+    if version != VOL_FORMAT_VERSION {
+        return None;
+    }
     let active = SlotId::from_num(u32::from_le_bytes(sb[16..20].try_into().ok()?));
     let gen_a = u64::from_le_bytes(sb[24..32].try_into().ok()?);
     let gen_b = u64::from_le_bytes(sb[32..40].try_into().ok()?);
