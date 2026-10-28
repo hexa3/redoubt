@@ -401,6 +401,8 @@ fn mount(st: &mut State, cap: CapSlot, console: CapSlot) {
     load_apps(st, cap);
     let mut line: alloc::vec::Vec<u8> = b"boot slot".to_vec();
     line.push(if active.num() == 1 { b'A' } else { b'B' });
+    line.extend_from_slice(b" gen ");
+    push_num(&mut line, gens[idx]);
     audit_raw(st, &line);
 
     let mut banner: alloc::vec::Vec<u8> = b"[storaged] mounted slot ".to_vec();
