@@ -23,7 +23,7 @@ use redoubt_userlib::{sys, CapSlot};
 const SOH: u8 = 0x01;
 /// longest line the editor takes, after that it just ignores keys
 const LINE_MAX: usize = 72;
-const HISTORY_MAX: usize = 16;
+const HISTORY_MAX: usize = 32;
 const KEY_UP: u8 = 0x80;
 const KEY_DOWN: u8 = 0x81;
 
