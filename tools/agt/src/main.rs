@@ -593,7 +593,11 @@ fn cmd_inspect(args: &[String]) -> Result<(), String> {
                 prev.copy_from_slice(&sec[layout::AUD_DIGEST_OFF..layout::AUD_DIGEST_OFF + 32]);
                 seq += 1;
             }
-            _ => break,
+            layout::AuditCheck::End => break,
+            layout::AuditCheck::Broken => {
+                println!("audit: BROKEN CHAIN after record {}", seq.saturating_sub(1));
+                break;
+            }
         }
     }
     println!("audit: {seq} valid records");
