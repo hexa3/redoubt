@@ -179,6 +179,9 @@ impl Controller {
                 }
                 let cq_doorbell = regs + 0x1000 + (2 * q.qid as u64 + 1) * stride;
                 unsafe { write_volatile(cq_doorbell as *mut u32, q.cq_head as u32) };
+                if (dw3 & 0xffff) as u16 != cid {
+                    return Err(NvmeError::Status(0xfffe));
+                }
                 return if status == 0 {
                     Ok(dw0)
                 } else {
