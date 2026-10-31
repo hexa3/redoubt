@@ -71,6 +71,7 @@ fn load_cr3(cr3: x86_64::PhysAddr) {
 
 pub fn set_tss_rsp0(top: VirtAddr) {
     let addr = gdt::tss_addr();
+    assert!(addr != 0, "TSS missing");
     unsafe {
         let tss = &mut *(addr as *mut x86_64::structures::tss::TaskStateSegment);
         tss.privilege_stack_table[0] = top;
