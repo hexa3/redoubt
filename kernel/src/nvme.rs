@@ -206,12 +206,13 @@ impl Controller {
         let cap = c.r64(REG_CAP);
         // MQES is "entries - 1" in 16 bits, 0xFFFF (65536 entries) is common
         // on real drives. widen it before adding 1
+        let mqes = (cap & 0xffff) as u32 + 1;
         c.doorbell_stride = 4 << ((cap >> 32) & 0xf);
         if cap >> 37 & 1 == 0 || (cap >> 48) & 0xf != 0 {
             // no nvm command set, or no 4 KiB pages
             return Err(NvmeError::Unsupported);
         }
-        let qsize = QDEPTH;
+        let qsize = (QDEPTH as u32).min(mqes) as u16;
         c.admin.size = qsize;
 
         // reset: the firmware's own driver left the controller running
