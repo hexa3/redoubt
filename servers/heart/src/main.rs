@@ -33,7 +33,7 @@ fn main() -> ! {
         if !redoubt_userlib::print_split(console, &line) {
             sys::exit(9); // console lost
         }
-        if redoubt_userlib::sleep(200).is_err() {
+        if redoubt_userlib::sleep(100).is_err() {
             sys::exit(10);
         }
     }
