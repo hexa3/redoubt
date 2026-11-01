@@ -248,6 +248,13 @@ impl Controller {
         let flbas = (id[26] & 0x0f) as usize;
         let lbaf = u32::from_le_bytes(id[128 + 4 * flbas..132 + 4 * flbas].try_into().unwrap());
         let lbads = (lbaf >> 16) & 0xff;
+        if lbads != 9 {
+            kprintln!(
+                "[redoubt] nvme: namespace uses {}-byte blocks; only 512 supported",
+                1u64 << lbads
+            );
+            return Err(NvmeError::Unsupported);
+        }
         c.sectors = nsze;
 
         // one io queue pair, polled (interrupts off on the CQ)
