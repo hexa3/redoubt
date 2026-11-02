@@ -1,14 +1,12 @@
 //! disk numbers used by `Cap::Block` and the block syscalls.
 //!
-//!   disk 1 = the volume.
-//!
-//! two backends can give it:
-//!   * old ide (qemu's default pc machine): the secondary master disk,
-//!     the whole thing (`ata.rs`). disk 0 is the ide boot disk like before.
-//!   * nvme (real laptops): exactly one gpt partition with the type guid of
-//!     the redoubt type below.
-//!     if there's no such partition there is no
-//!     disk 1 and it runs without storage.
+//! disk 1 is the volume. it can come from two places. on old ide (qemu's
+//! default pc machine) it's the whole secondary master disk (`ata.rs`), and
+//! disk 0 is the ide boot disk like before. on nvme (real laptops) it's
+//! exactly one gpt partition with the redoubt type guid below. only that
+//! partition's lba range is ever reachable: every request gets checked
+//! against it before it goes to the controller. if there's no such
+//! partition, there is no disk 1 and it runs without storage.
 
 use spin::Mutex;
 
@@ -172,16 +170,34 @@ pub fn drive_sectors(idx: u64) -> u64 {
     }
 }
 
+/// turn a request relative to the volume into the partition's real lbas,
+/// and refuse anything that goes outside the partition
+fn nvme_window(idx: u64, lba: u64, count: u16) -> Result<u64, BlockError> {
+    let w = match (idx, *NVME_VOLUME.lock()) {
+        (1, Some(w)) => w,
+        _ => return Err(BlockError::NoDrive),
+    };
+    let end = lba.checked_add(count as u64).ok_or(BlockError::BadArgs)?;
+    if count == 0 || end - 1 > w.sectors {
+        return Err(BlockError::BadArgs);
+    }
+    Ok(w.first + lba)
+}
+
 pub fn read_sectors(idx: u64, lba: u64, count: u16, buf: &mut [u8]) -> Result<(), BlockError> {
     if crate::ata::drive_present(idx) {
         return crate::ata::read_sectors(idx, lba, count, buf).map_err(|_| BlockError::Io);
     }
-    Err(BlockError::NoDrive)
+    let abs = nvme_window(idx, lba, count)?;
+    nvme_read(abs, count, buf)
 }
 
 pub fn write_sectors(idx: u64, lba: u64, count: u16, buf: &[u8]) -> Result<(), BlockError> {
     if crate::ata::drive_present(idx) {
         return crate::ata::write_sectors(idx, lba, count, buf).map_err(|_| BlockError::Io);
     }
-    Err(BlockError::NoDrive)
+    let abs = nvme_window(idx, lba, count)?;
+    let mut guard = crate::nvme::CONTROLLER.lock();
+    let c = guard.as_mut().ok_or(BlockError::NoDrive)?;
+    c.write(abs, count, buf).map_err(|_| BlockError::Io)
 }
