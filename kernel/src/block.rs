@@ -69,6 +69,21 @@ fn nvme_read(lba: u64, count: u16, buf: &mut [u8]) -> Result<(), BlockError> {
     c.read(lba, count, buf).map_err(|_| BlockError::Io)
 }
 
+fn crc32(data: &[u8]) -> u32 {
+    let mut crc = !0u32;
+    for &b in data {
+        crc ^= b as u32;
+        for _ in 0..8 {
+            crc = if crc & 1 != 0 {
+                (crc >> 1) ^ 0xEDB8_8320
+            } else {
+                crc >> 1
+            };
+        }
+    }
+    !crc
+}
+
 fn le32(b: &[u8], off: usize) -> u32 {
     u32::from_le_bytes(b[off..off + 4].try_into().unwrap())
 }
@@ -77,7 +92,8 @@ fn le64(b: &[u8], off: usize) -> u64 {
     u64::from_le_bytes(b[off..off + 8].try_into().unwrap())
 }
 
-/// find the redoubt partition in the gpt
+/// find the redoubt partition in the gpt, and check the
+/// header and entry crcs first.
 fn find_volume_partition() -> Result<Window, &'static str> {
     let disk_sectors = crate::nvme::CONTROLLER
         .lock()
@@ -90,9 +106,20 @@ fn find_volume_partition() -> Result<Window, &'static str> {
     if &hdr[0..8] != b"EFI PART" {
         return Err("disk is not gpt");
     }
+    let hdr_size = le32(&hdr, 12) as usize;
+    if !(92..=512).contains(&hdr_size) {
+        return Err("bad gpt header size");
+    }
+    let stored_crc = le32(&hdr, 16);
+    let mut copy = hdr;
+    copy[16..20].fill(0);
+    if crc32(&copy[..hdr_size]) != stored_crc {
+        return Err("gpt header crc mismatch");
+    }
     let entries_lba = le64(&hdr, 72);
     let n_entries = le32(&hdr, 80) as usize;
     let entry_size = le32(&hdr, 84) as usize;
+    let entries_crc = le32(&hdr, 88);
     if entry_size < 128 || entry_size % 8 != 0 || n_entries == 0 || n_entries > 1024 {
         return Err("bad gpt entry geometry");
     }
@@ -108,6 +135,9 @@ fn find_volume_partition() -> Result<Window, &'static str> {
         )
         .map_err(|_| "cannot read gpt entries")?;
         done += n * 512;
+    }
+    if crc32(&entries[..total]) != entries_crc {
+        return Err("gpt entries crc mismatch");
     }
 
     for i in 0..n_entries {
