@@ -5,7 +5,9 @@
 //! and there's a single 4 KiB bounce buffer for data. all of it runs with
 //! interrupts off inside syscalls.
 //!
-//! only `block.rs` gets the raw namespace from here.
+//! only `block.rs` gets the raw namespace from here. `block.rs` never gives
+//! the whole namespace to userspace, it only shows one gpt partition with
+//! the redoubt type.
 
 use core::ptr::{read_volatile, write_volatile};
 

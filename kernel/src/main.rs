@@ -74,9 +74,6 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
     gdt::init();
     kprintln!("[redoubt] init: idt+pit");
     interrupts::init();
-    kprintln!("[redoubt] init: storage");
-    let disks = block::init();
-    kprintln!("[redoubt] storage: {disks} disk(s) present");
 
     kprintln!("[redoubt] init: cr0/efer");
     enable_write_protect_and_nxe();
@@ -87,6 +84,10 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
         "[redoubt] kernel heap up (8 MiB @ {:#x})",
         crate::heap::HEAP_BASE
     );
+
+    kprintln!("[redoubt] init: storage");
+    let disks = block::init();
+    kprintln!("[redoubt] storage: {disks} disk(s) present");
 
     // smoke tests
     let mut v = alloc::vec::Vec::new();
