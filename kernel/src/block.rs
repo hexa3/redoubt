@@ -178,7 +178,7 @@ fn nvme_window(idx: u64, lba: u64, count: u16) -> Result<u64, BlockError> {
         _ => return Err(BlockError::NoDrive),
     };
     let end = lba.checked_add(count as u64).ok_or(BlockError::BadArgs)?;
-    if count == 0 || end - 1 > w.sectors {
+    if count == 0 || end > w.sectors {
         return Err(BlockError::BadArgs);
     }
     Ok(w.first + lba)
