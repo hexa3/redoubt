@@ -365,7 +365,13 @@ pub fn init() -> bool {
     let regs = phys_to_virt(PhysAddr::new(bar));
     match Controller::bring_up(regs.as_u64()) {
         Ok(c) => {
-            kprintln!("[redoubt] nvme: namespace 1, {} MiB", c.sectors / 2048);
+            kprintln!(
+                "[redoubt] nvme {:02x}:{:02x}.{}: namespace 1, {} MiB",
+                f.bus,
+                f.dev,
+                f.func,
+                c.sectors / 2048
+            );
             *CONTROLLER.lock() = Some(c);
             true
         }
