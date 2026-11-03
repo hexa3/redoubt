@@ -54,8 +54,8 @@ pub fn init() -> usize {
             *NVME_VOLUME.lock() = Some(w);
             ata + 1
         }
-        Err(_why) => {
-            kprintln!("[redoubt] nvme: no redoubt volume partition, storage disabled");
+        Err(why) => {
+            kprintln!("[redoubt] nvme: no redoubt volume partition ({why}); storage disabled");
             ata
         }
     }
