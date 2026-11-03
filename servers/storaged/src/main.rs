@@ -763,6 +763,11 @@ fn install_app(st: &mut State, console: CapSlot) -> alloc::vec::Vec<u8> {
     let version = pkg.version;
     let payload_sha = pkg.payload_sha;
     let signature = pkg.signature;
+    if let Some(old) = best_app(st, &name[..name_len]) {
+        if version <= old.version {
+            return b"err: stale version".to_vec();
+        }
+    }
     let Some(slot) = target_app_slot(st, &name[..name_len]) else {
         return b"err: app store full".to_vec();
     };
