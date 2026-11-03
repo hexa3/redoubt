@@ -156,7 +156,7 @@ impl Drive {
     fn flush(&self) -> Result<(), AtaError> {
         // 0xEA is CACHE FLUSH EXT. 0xE7 is the old 28 bit one;
         // qemu takes both, real lba48 disks need the EXT one
-        self.p_out(7, 0xE7);
+        self.p_out(7, 0xEA);
         self.wait_not_busy()?;
         if self.p_in(7) & SR_ERR != 0 {
             return Err(AtaError::DeviceError);
