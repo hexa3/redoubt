@@ -129,6 +129,7 @@ fn execute(
             Err(_) => console.print(b"stats unavailable\n"),
         },
         b"reboot" => {
+            console.print(b"rebooting now\n");
             redoubt_userlib::reboot()
         }
         _ => {
