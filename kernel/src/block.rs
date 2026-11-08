@@ -122,6 +122,9 @@ fn find_volume_partition() -> Result<Window, &'static str> {
         return Err("bad gpt entry geometry");
     }
     let total = n_entries * entry_size;
+    if total > 256 * 1024 {
+        return Err("gpt entry array too large");
+    }
     let mut entries = alloc::vec![0u8; total.div_ceil(512) * 512];
     let mut done = 0usize;
     while done < entries.len() {
