@@ -11,7 +11,7 @@ const HEAP_BYTES: u64 = 8 * 1024 * 1024;
 
 pub fn init() {
     let pages = HEAP_BYTES / 4096;
-    let frames = crate::frame::alloc_frames(pages).unwrap();
+    let frames = crate::frame::alloc_frames(pages).expect("out of frames for kernel heap");
     let flags = PageTableFlags::PRESENT | PageTableFlags::WRITABLE | PageTableFlags::NO_EXECUTE;
     for i in 0..pages {
         let va = VirtAddr::new(HEAP_BASE + i * 4096);
