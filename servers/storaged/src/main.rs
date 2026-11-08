@@ -1096,7 +1096,7 @@ fn run_update(st: &mut State, console: CapSlot) -> alloc::vec::Vec<u8> {
             // check it again by itself before committing
             let scratch = workspace();
             match validate_and_load(block, &st.vol_key, inactive, &st.pubkey, scratch.as_mut()) {
-                Some((_len, gen)) => {
+                Some((len, gen)) => {
                     if !commit_slot(st, block, inactive, gen) {
                         line.extend_from_slice(b"commit-fail");
                         audit_raw(st, &line);
@@ -1105,7 +1105,10 @@ fn run_update(st: &mut State, console: CapSlot) -> alloc::vec::Vec<u8> {
                     line.extend_from_slice(b"applied gen ");
                     push_num(&mut line, gen);
                     audit_raw(st, &line);
-                    return b"ok applied; reboot".to_vec();
+                    let mut out: alloc::vec::Vec<u8> = b"ok applied ".to_vec();
+                    push_num(&mut out, len as u64);
+                    out.extend_from_slice(b" bytes; reboot");
+                    return out;
                 }
                 None => {
                     line.extend_from_slice(b"validate-fail");
