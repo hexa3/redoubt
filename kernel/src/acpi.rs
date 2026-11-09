@@ -34,7 +34,7 @@ fn checksum_ok(phys: u64, len: usize) -> bool {
 
 /// physical adress of the first table with signature `sig`
 fn find_table(rsdp: u64, sig: &[u8; 4]) -> Option<u64> {
-    if &rd::<8>(rsdp) != b"RSD PTR " {
+    if &rd::<8>(rsdp) != b"RSD PTR " || !checksum_ok(rsdp, 20) {
         return None;
     }
     let revision = rd::<1>(rsdp + 15)[0];
@@ -48,7 +48,7 @@ fn find_table(rsdp: u64, sig: &[u8; 4]) -> Option<u64> {
         return None;
     }
     let len = rd_u32(root + 4) as u64;
-    if !(36..=1 << 20).contains(&len) {
+    if !(36..=1 << 20).contains(&len) || !checksum_ok(root, len as usize) {
         return None;
     }
     let count = (len - 36) / entry_size;
