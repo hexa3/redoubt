@@ -86,6 +86,8 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
         crate::heap::HEAP_BASE
     );
 
+    // storage probing reads the gpt into heap buffers, and has to finish
+    // before the first address space is registered (it maps device mmio).
     kprintln!("[redoubt] init: storage");
     let disks = block::init();
     kprintln!("[redoubt] storage: {disks} disk(s) present");
