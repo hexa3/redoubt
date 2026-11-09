@@ -4,6 +4,7 @@
 
 extern crate alloc;
 
+mod acpi;
 mod ata;
 mod block;
 mod caps;
