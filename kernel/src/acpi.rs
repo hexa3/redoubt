@@ -66,3 +66,36 @@ fn find_table(rsdp: u64, sig: &[u8; 4]) -> Option<u64> {
     None
 }
 
+/// the acpi pm timer: a 3.579545 MHz counter that just runs, in io space
+#[derive(Clone, Copy)]
+pub struct PmTimer {
+    pub port: u16,
+    /// counter width mask (24 or 32 bits)
+    pub mask: u32,
+}
+
+pub const PM_TIMER_HZ: u64 = 3_579_545;
+
+pub fn pm_timer(rsdp: Option<u64>) -> Option<PmTimer> {
+    let fadt = find_table(rsdp?, b"FACP")?;
+    let len = rd_u32(fadt + 4) as u64;
+    // fadt flags bit 8: TMR_VAL_EXT (32 bit counter)
+    let mask = 0x00ff_ffffu32;
+    // X_PM_TMR_BLK (generic address struct at 208) if it points to an io
+    // port, otherwise the old PM_TMR_BLK at offset 76.
+    let port = rd_u32(fadt + 76) as u64;
+    if port == 0 || port > 0xffff {
+        return None;
+    }
+    Some(PmTimer {
+        port: port as u16,
+        mask,
+    })
+}
+
+impl PmTimer {
+    pub fn read(&self) -> u32 {
+        let v: u32 = unsafe { x86_64::instructions::port::Port::new(self.port).read() };
+        v & self.mask
+    }
+}
