@@ -278,3 +278,53 @@ pub fn new_address_space() -> Option<PhysAddr> {
     register_address_space(new_frame);
     Some(new_frame)
 }
+
+/// next free virtual address in the uncached device window (0 = not
+/// picked yet). the window is one higher half pml4 slot nobody else uses.
+static MMIO_NEXT: AtomicU64 = AtomicU64::new(0);
+static MMIO_END: AtomicU64 = AtomicU64::new(0);
+
+/// map `len` bytes of device registers at physical `phys` into the kernel's
+/// uncached device window and return the virtual address of `phys`.
+///
+/// the physical memory map from the bootloader is write-back cached,
+/// which is wrong for device registers when the firmware's MTRRs dont
+/// already make the range uncached. this mapping sets PCD|PWT (UC).
+///
+/// boot only: has to run before the first address space is registered.
+pub fn map_mmio(phys: u64, len: u64) -> Option<VirtAddr> {
+    if MMIO_NEXT.load(Ordering::Relaxed) == 0 {
+        // pick an empty higher half slot, away from the kernel stack
+        // region (task.rs) and whatever the bootloader already put there.
+        let l4 = current_pml4();
+        let kstack_slot = VirtAddr::new(0xFFFF_C000_0000_0000).p4_index();
+        let slot = (400..510).find(|&i| {
+            x86_64::structures::paging::PageTableIndex::new(i as u16) != kstack_slot
+                && l4[i].is_unused()
+        })?;
+        let base = 0xFFFF_0000_0000_0000u64 | ((slot as u64) << 39);
+        MMIO_NEXT.store(base, Ordering::Relaxed);
+        MMIO_END.store(base + (1u64 << 39), Ordering::Relaxed);
+    }
+    let first = phys & !0xfff;
+    let pages = (phys + len.max(1) - first).div_ceil(4096);
+    let virt = MMIO_NEXT.load(Ordering::Relaxed);
+    if virt + pages * 4096 > MMIO_END.load(Ordering::Relaxed) {
+        return None;
+    }
+    let flags = PageTableFlags::PRESENT
+        | PageTableFlags::WRITABLE
+        | PageTableFlags::NO_CACHE
+        | PageTableFlags::WRITE_THROUGH;
+    for i in 0..pages {
+        map_page_in(
+            Cr3::read().0.start_address(),
+            VirtAddr::new(virt + i * 4096),
+            PhysAddr::new(first + i * 4096),
+            flags,
+        )
+        .ok()?;
+    }
+    MMIO_NEXT.store(virt + pages * 4096, Ordering::Relaxed);
+    Some(VirtAddr::new(virt + (phys - first)))
+}

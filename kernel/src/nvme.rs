@@ -210,8 +210,9 @@ impl Controller {
         // on real drives. widen it before adding 1
         let mqes = (cap & 0xffff) as u32 + 1;
         c.doorbell_stride = 4 << ((cap >> 32) & 0xf);
-        if cap >> 37 & 1 == 0 || (cap >> 48) & 0xf != 0 {
-            // no nvm command set, or no 4 KiB pages
+        if cap >> 37 & 1 == 0 || (cap >> 48) & 0xf != 0 || c.doorbell_stride > 0x1000 {
+            // no nvm command set, no 4 KiB pages, or doorbells
+            // past the 16 KiB register window mapped in init()
             return Err(NvmeError::Unsupported);
         }
         let qsize = (QDEPTH as u32).min(mqes) as u16;
@@ -352,7 +353,8 @@ fn check(sectors: u64, lba: u64, count: u16, len: usize) -> Result<(), NvmeError
 
 pub static CONTROLLER: Mutex<Option<Controller>> = Mutex::new(None);
 
-/// find the first nvme controller and set it up
+/// find the first nvme controller and set it up. has to run at boot, before
+/// any address space exists (it maps the register BAR).
 pub fn init() -> bool {
     // class 01 (storage), subclass 08 (NVM), prog-if 02 (NVMe)
     let Some(f) = crate::pci::find_class(0x01, 0x08, 0x02) else {
@@ -362,7 +364,11 @@ pub fn init() -> bool {
         return false;
     };
     crate::pci::enable_mmio_dma(f);
-    let regs = phys_to_virt(PhysAddr::new(bar));
+    // 16 KiB covers the registers plus the doorbells for queues 0 and 1 at any
+    // doorbell stride up to 4 KiB (bring_up refuses bigger strides)
+    let Some(regs) = crate::paging::map_mmio(bar, 0x4000) else {
+        return false;
+    };
     match Controller::bring_up(regs.as_u64()) {
         Ok(c) => {
             kprintln!(
