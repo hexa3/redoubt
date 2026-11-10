@@ -16,6 +16,7 @@ mod gdt;
 mod heap;
 mod input;
 mod interrupts;
+mod lapic;
 mod nvme;
 mod paging;
 mod pci;
@@ -73,7 +74,7 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
 
     kprintln!("[redoubt] init: gdt");
     gdt::init();
-    kprintln!("[redoubt] init: idt+pit");
+    kprintln!("[redoubt] init: idt+timer");
     interrupts::init();
 
     kprintln!("[redoubt] init: cr0/efer");
@@ -204,7 +205,7 @@ fn enable_write_protect_and_nxe() {
 }
 
 #[inline]
-unsafe fn rdmsr(msr: u32) -> u64 {
+pub(crate) unsafe fn rdmsr(msr: u32) -> u64 {
     use core::arch::asm;
     let hi: u32;
     let lo: u32;
@@ -221,7 +222,7 @@ unsafe fn rdmsr(msr: u32) -> u64 {
 }
 
 #[inline]
-unsafe fn wrmsr(msr: u32, val: u64) {
+pub(crate) unsafe fn wrmsr(msr: u32, val: u64) {
     use core::arch::asm;
     unsafe {
         asm!(
