@@ -21,7 +21,7 @@ use redoubt_userlib::{sys, CapSlot};
 // restart/stop/start, update and app install/remove.
 
 const MAX_SERVICES: usize = 6;
-const BASE_BACKOFF_TICKS: u64 = 20;
+const BASE_BACKOFF_TICKS: u64 = 10;
 const MAX_BACKOFF_TICKS: u64 = 1600;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
