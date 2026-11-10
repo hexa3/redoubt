@@ -12,7 +12,7 @@ use core::sync::atomic::{AtomicBool, Ordering};
 use x86_64::VirtAddr;
 
 use crate::gdt;
-use crate::interrupts::{self, PICS};
+use crate::interrupts;
 use crate::kprintln;
 use crate::syscall;
 use crate::task::{self, TaskState};
@@ -112,7 +112,7 @@ unsafe fn do_handle_trap(frame_ptr: *mut TrapFrame, vector: u64) -> *mut TrapFra
     match vector {
         trap::VECTOR_TIMER => {
             // we only ever take the timer in user mode; eoi + preempt
-            unsafe { PICS.lock().notify_end_of_interrupt(interrupts::TIMER_IRQ) };
+            interrupts::timer_eoi();
             interrupts::bump_tick();
             wake_expired();
             maybe_preempt(frame_ptr)

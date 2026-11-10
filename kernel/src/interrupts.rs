@@ -1,4 +1,4 @@
-use core::sync::atomic::{AtomicU64, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use pic8259::ChainedPics;
 use x86_64::structures::idt::{InterruptDescriptorTable, InterruptStackFrame, PageFaultErrorCode};
@@ -15,6 +15,9 @@ pub const TIMER_IRQ: u8 = PIC_1_OFFSET; // vector 32
 pub const KEYBOARD_IRQ: u8 = PIC_1_OFFSET + 1; // vector 33
 
 pub static TICKS: AtomicU64 = AtomicU64::new(0);
+
+/// true when the local apic timer runs the tick
+static APIC_TICK: AtomicBool = AtomicBool::new(false);
 
 pub fn ticks() -> u64 {
     TICKS.load(Ordering::Relaxed)
@@ -179,6 +182,18 @@ extern "x86-interrupt" fn keyboard_handler(_frame: InterruptStackFrame) {
     unsafe { PICS.lock().notify_end_of_interrupt(KEYBOARD_IRQ) };
 }
 
+/// local apic spurious interrupts don't need an EOI
+extern "x86-interrupt" fn apic_spurious(_frame: InterruptStackFrame) {}
+
+/// ack the timer interrupt on whichever chip sent it
+pub fn timer_eoi() {
+    if APIC_TICK.load(Ordering::Relaxed) {
+        crate::lapic::eoi();
+    } else {
+        unsafe { PICS.lock().notify_end_of_interrupt(TIMER_IRQ) };
+    }
+}
+
 fn halt_on_fault() -> ! {
     loop {
         x86_64::instructions::hlt();
@@ -267,11 +282,15 @@ pub fn init() {
         idt[KEYBOARD_IRQ].set_handler_fn(keyboard_handler);
         idt[PIC_1_OFFSET + 7].set_handler_fn(spurious_irq7);
         idt[PIC_2_OFFSET + 7].set_handler_fn(spurious_irq15);
+        idt[crate::lapic::SPURIOUS_VECTOR].set_handler_fn(apic_spurious);
         idt
     });
     idt.load();
     // remap the pics to vectors 32..48 before anything turns on interrupts
     unsafe { PICS.lock().initialize() };
+    if crate::lapic::init(TIMER_IRQ, 100) {
+        APIC_TICK.store(true, Ordering::Relaxed);
+    }
     // unmask only what i actually handle: pit (0), keyboard (1) and the
     // cascade line (2). everything else stays quiet.
     unsafe { PICS.lock().write_masks(0b1111_1000, 0xff) };
