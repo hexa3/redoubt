@@ -289,7 +289,9 @@ pub fn init() {
     // remap the pics to vectors 32..48 before anything turns on interrupts
     unsafe { PICS.lock().initialize() };
     if crate::lapic::init(TIMER_IRQ, 100) {
+        unsafe { PICS.lock().write_masks(0xff, 0xff) };
         APIC_TICK.store(true, Ordering::Relaxed);
+        return;
     }
     // unmask only what i actually handle: pit (0), keyboard (1) and the
     // cascade line (2). everything else stays quiet.
