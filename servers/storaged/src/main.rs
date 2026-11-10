@@ -1061,6 +1061,7 @@ fn run_update(st: &mut State, console: CapSlot) -> alloc::vec::Vec<u8> {
         Err(e) => return fmt_err(b"err: derive slot ", e),
     };
 
+    say(console, b"[storaged] verifying staged update\n");
     let child = match redoubt_userlib::spawn(
         UPDATED_ELF,
         &[
