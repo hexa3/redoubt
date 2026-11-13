@@ -114,6 +114,7 @@ unsafe fn do_handle_trap(frame_ptr: *mut TrapFrame, vector: u64) -> *mut TrapFra
             // we only ever take the timer in user mode; eoi + preempt
             interrupts::timer_eoi();
             interrupts::bump_tick();
+            interrupts::on_tick();
             wake_expired();
             maybe_preempt(frame_ptr)
         }
