@@ -75,7 +75,7 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
     kprintln!("[redoubt] init: gdt");
     gdt::init();
     kprintln!("[redoubt] init: idt+timer");
-    interrupts::init();
+    interrupts::init(boot_info.rsdp_addr.into_option());
 
     kprintln!("[redoubt] init: cr0/efer");
     enable_write_protect_and_nxe();

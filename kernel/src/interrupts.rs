@@ -208,7 +208,9 @@ fn pit_init(hz: u32) {
     port_out(0x40, (divisor >> 8) as u8);
 }
 
-pub fn init() {
+/// `rsdp` is the acpi root pointer from the bootloader, used to find a
+/// clock to calibrate the local apic timer against.
+pub fn init(rsdp: Option<u64>) {
     let idt = IDT.call_once(|| {
         let mut idt = InterruptDescriptorTable::new();
         idt.divide_error.set_handler_fn(divide_error_handler);
@@ -288,7 +290,7 @@ pub fn init() {
     idt.load();
     // remap the pics to vectors 32..48 before anything turns on interrupts
     unsafe { PICS.lock().initialize() };
-    if crate::lapic::init(TIMER_IRQ, 100) {
+    if crate::lapic::init(rsdp, TIMER_IRQ, 100) {
         unsafe { PICS.lock().write_masks(0xff, 0xff) };
         APIC_TICK.store(true, Ordering::Relaxed);
         return;
