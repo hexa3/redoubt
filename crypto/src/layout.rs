@@ -126,7 +126,7 @@ pub const SB_MAC_OFF: usize = 0x48;
 pub const SB_TAG_LEN: usize = 32;
 
 /// read the fixed fields of a superblock sector. returns
-/// (active_slot, gen_a, gen_b). you still have to check it seperately with
+/// (active_slot, gen_a, gen_b). you still have to check it separately with
 /// `superblock_mac`.
 pub fn parse_superblock(sb: &[u8]) -> Option<(Option<SlotId>, u64, u64)> {
     if sb.len() < SECTOR || &sb[0..8] != SB_MAGIC {
