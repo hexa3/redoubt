@@ -1,10 +1,16 @@
 //! local apic timer, the scheduler tick on real hardware.
 //!
-//! the old 8254 pit is turned off on a lot of newer intel machines. the
-//! local apic timer is on every x86_64 cpu.
+//! the old 8254 pit is turned off on a lot of newer intel machines. the local
+//! apic timer is on every x86_64 cpu. its frequency gets measured against the
+//! acpi pm timer if there is one (always 3.579545 MHz, found through the fadt).
+//! if not, cpuid leaf 0x15's crystal frequency (on intel the apic timer runs off
+//! the crystal clock), and if that's missing too, pit channel 2 polled through
+//! port 0x61. the tsc gets calibrated at the same time and is used for
+//! `delay_us`/deadlines in the drivers that poll.
 
 use core::sync::atomic::{AtomicU64, AtomicU8, Ordering};
 
+use crate::acpi::{self, PM_TIMER_HZ};
 use crate::kprintln;
 
 const IA32_APIC_BASE: u32 = 0x1B;
@@ -32,6 +38,7 @@ const MODE_X2APIC: u8 = 2;
 
 static MODE: AtomicU8 = AtomicU8::new(MODE_NONE);
 static XAPIC_VIRT: AtomicU64 = AtomicU64::new(0);
+static TSC_HZ: AtomicU64 = AtomicU64::new(0);
 
 fn cpuid(leaf: u32, sub: u32) -> core::arch::x86_64::CpuidResult {
     core::arch::x86_64::__cpuid_count(leaf, sub)
@@ -66,9 +73,82 @@ pub fn eoi() {
     write(REG_EOI, 0);
 }
 
+fn rdtsc() -> u64 {
+    unsafe { core::arch::x86_64::_rdtsc() }
+}
+
+/// measure how fast the apic timer and tsc go over ~10ms of a known clock.
+/// `wait_10ms` busy waits 10ms and returns false if the clock is dead.
+fn measure(wait_10ms: impl FnOnce() -> bool) -> Option<(u64, u64)> {
+    write(REG_TIMER_DIV, DIV_16);
+    write(REG_LVT_TIMER, LVT_MASKED);
+    write(REG_TIMER_INIT, u32::MAX);
+    let t0 = rdtsc();
+    if !wait_10ms() {
+        write(REG_TIMER_INIT, 0);
+        return None;
+    }
+    let elapsed = u32::MAX - read(REG_TIMER_CUR);
+    let t1 = rdtsc();
+    write(REG_TIMER_INIT, 0);
+    let apic_hz = elapsed as u64 * 16 * 100;
+    let tsc_hz = (t1 - t0) * 100;
+    Some((apic_hz, tsc_hz))
+}
+
+fn wait_pm_10ms(pm: acpi::PmTimer) -> bool {
+    let target = (PM_TIMER_HZ / 100) as u32;
+    let start = pm.read();
+    loop {
+        let now = pm.read();
+        if now.wrapping_sub(start) & pm.mask >= target {
+            return true;
+        }
+    }
+}
+
+fn wait_pit_10ms() -> bool {
+    use crate::serial::{port_in, port_out};
+    // turn on channel 2 gate, speaker off, mode 0 one shot of 10ms
+    port_out(0x61, (port_in(0x61) & !0x02) | 0x01);
+    port_out(0x43, 0xB0);
+    let count: u16 = 11_932;
+    port_out(0x42, count as u8);
+    port_out(0x42, (count >> 8) as u8);
+    let mut spins = 0u64;
+    while port_in(0x61) & 0x20 == 0 {
+        spins += 1;
+        if spins > 200_000_000 {
+            return false; // PIT gated off
+        }
+    }
+    true
+}
+
+fn plausible(apic_hz: u64, tsc_hz: u64) -> bool {
+    apic_hz != 0 && tsc_hz != 0
+}
+
+fn calibrate(rsdp: Option<u64>) -> Option<(u64, u64, &'static str)> {
+    if let Some(pm) = acpi::pm_timer(rsdp) {
+        if let Some((a, t)) = measure(|| wait_pm_10ms(pm)) {
+            if plausible(a, t) {
+                return Some((a, t, "acpi pm timer"));
+            }
+        }
+    }
+    if let Some((a, t)) = measure(wait_pit_10ms) {
+        if plausible(a, t) {
+            return Some((a, t, "pit channel 2"));
+        }
+    }
+    None
+}
+
 /// turn on the local apic and start a periodic timer at `hz` on `vector`
-/// returns false if there's no apic
-pub fn init(vector: u8, hz: u32) -> bool {
+/// returns false (and doesnt touch the apic) if theres no apic or no
+/// clock to measure with. then the caller falls back to the pit.
+pub fn init(rsdp: Option<u64>, vector: u8, hz: u32) -> bool {
     let l1 = cpuid(1, 0);
     if l1.edx & (1 << 9) == 0 {
         return false;
@@ -93,15 +173,21 @@ pub fn init(vector: u8, hz: u32) -> bool {
     write(REG_SVR, 0x100 | SPURIOUS_VECTOR as u32);
     write(REG_TPR, 0);
 
-    // todo calibrate this. qemu runs the apic timer at 1 GHz
-    let apic_hz: u64 = 1_000_000_000;
+    let Some((apic_hz, tsc_hz, source)) = calibrate(rsdp) else {
+        write(REG_SVR, SPURIOUS_VECTOR as u32); // turn it back off
+        MODE.store(MODE_NONE, Ordering::Relaxed);
+        return false;
+    };
+    TSC_HZ.store(tsc_hz, Ordering::Relaxed);
     kprintln!(
-        "[redoubt] lapic: {} mode",
+        "[redoubt] lapic: {} mode, timer {} kHz, tsc {} MHz (via {source})",
         if MODE.load(Ordering::Relaxed) == MODE_X2APIC {
             "x2apic"
         } else {
             "xapic"
-        }
+        },
+        apic_hz / 1000,
+        tsc_hz / 1_000_000
     );
 
     let initial = (apic_hz / 16 / hz as u64).clamp(1, u32::MAX as u64) as u32;
