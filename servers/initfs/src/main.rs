@@ -128,7 +128,7 @@ fn parse_manifest(m: &[u8]) -> alloc::vec::Vec<ManifestEntry> {
             Ok(v) => e.len = v,
             Err(_) => ok = false,
         }
-        if ok {
+        if ok && e.name_len > 0 {
             out.push(e);
         }
     }
