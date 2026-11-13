@@ -16,7 +16,8 @@ pub const KEYBOARD_IRQ: u8 = PIC_1_OFFSET + 1; // vector 33
 
 pub static TICKS: AtomicU64 = AtomicU64::new(0);
 
-/// true when the local apic timer runs the tick
+/// true when the local apic timer runs the tick (then the 8259 pic is
+/// all masked and the keyboard gets polled every tick instead of IRQ1).
 static APIC_TICK: AtomicBool = AtomicBool::new(false);
 
 pub fn ticks() -> u64 {
@@ -191,6 +192,22 @@ pub fn timer_eoi() {
         crate::lapic::eoi();
     } else {
         unsafe { PICS.lock().notify_end_of_interrupt(TIMER_IRQ) };
+    }
+}
+
+/// stuff to do every tick besides scheduling. in apic mode no old IRQ goes
+/// (IRQ1 would need the io apic), empty the i8042 buffer here.
+pub fn on_tick() {
+    if !APIC_TICK.load(Ordering::Relaxed) {
+        return;
+    }
+    // with a limit, a stuck controller can't freeze the tick
+    for _ in 0..32 {
+        let status = crate::serial::port_in(0x64);
+        if status & 0x01 == 0 {
+            break;
+        }
+        crate::input::on_scancode(crate::serial::port_in(0x60));
     }
 }
 
