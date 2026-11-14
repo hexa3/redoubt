@@ -80,7 +80,12 @@ pub fn pm_timer(rsdp: Option<u64>) -> Option<PmTimer> {
     let fadt = find_table(rsdp?, b"FACP")?;
     let len = rd_u32(fadt + 4) as u64;
     // fadt flags bit 8: TMR_VAL_EXT (32 bit counter)
-    let mask = 0x00ff_ffffu32;
+    let flags = if len >= 116 { rd_u32(fadt + 112) } else { 0 };
+    let mask = if flags & (1 << 8) != 0 {
+        u32::MAX
+    } else {
+        0x00ff_ffff
+    };
     // X_PM_TMR_BLK (generic address struct at 208) if it points to an io
     // port, otherwise the old PM_TMR_BLK at offset 76.
     let port = rd_u32(fadt + 76) as u64;
