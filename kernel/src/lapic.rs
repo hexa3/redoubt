@@ -137,6 +137,18 @@ fn calibrate(rsdp: Option<u64>) -> Option<(u64, u64, &'static str)> {
             }
         }
     }
+    let vendor = cpuid(0, 0);
+    let intel = (vendor.ebx, vendor.edx, vendor.ecx) == (0x756e_6547, 0x4965_6e69, 0x6c65_746e);
+    if intel && vendor.eax >= 0x15 {
+        let l = cpuid(0x15, 0);
+        if l.ecx != 0 && l.eax != 0 && l.ebx != 0 {
+            let crystal = l.ecx as u64;
+            let tsc = crystal * l.ebx as u64 / l.eax as u64;
+            if plausible(crystal, tsc) {
+                return Some((crystal, tsc, "cpuid crystal clock"));
+            }
+        }
+    }
     if let Some((a, t)) = measure(wait_pit_10ms) {
         if plausible(a, t) {
             return Some((a, t, "pit channel 2"));
