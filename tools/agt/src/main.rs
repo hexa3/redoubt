@@ -525,6 +525,7 @@ fn cmd_inspect(args: &[String]) -> Result<(), String> {
     let (active, ga, gb) = layout::parse_superblock(&sec).ok_or("bad superblock version")?;
     let mut vol_key = [0u8; 32];
     vol_key.copy_from_slice(&sec[layout::SB_KEY_OFF..layout::SB_KEY_OFF + 32]);
+    println!("volume: {} sectors", vol.sectors);
     println!(
         "superblock: active={} genA={ga} genB={gb} mac_ok={}",
         active
