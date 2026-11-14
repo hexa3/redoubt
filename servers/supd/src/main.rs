@@ -344,6 +344,10 @@ fn handle_op(
                 SvcState::Waiting(_) => v.extend_from_slice(b"backoff"),
                 SvcState::Failed => v.extend_from_slice(b"FAILED"),
             }
+            v.extend_from_slice(b" r=");
+            push_num(&mut v, s.restarts);
+            v.extend_from_slice(b" f=");
+            push_num(&mut v, s.failures as u64);
             return v;
         }
         return b"err: range".to_vec();
