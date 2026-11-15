@@ -526,6 +526,7 @@ fn validate_and_load_app(
     let lba = layout::app_slot_lba(slot)?;
     let mut hdr_sec = [0u8; layout::SECTOR];
     if !br(cap, lba, 1, &mut hdr_sec) {
+        sys::debug_write(b"[storaged] app header read failed\n");
         return None;
     }
     let Some(hdr) = layout::parse_app_header(&hdr_sec) else {
@@ -533,6 +534,7 @@ fn validate_and_load_app(
     };
     if hdr.slot != slot || !app_name_valid(&hdr.name[..hdr.name_len]) || out.len() < hdr.payload_len
     {
+        sys::debug_write(b"[storaged] app header invalid\n");
         return None;
     }
     let len = hdr.payload_len;
@@ -544,6 +546,7 @@ fn validate_and_load_app(
         let sectors = ((take + layout::SECTOR - 1) / layout::SECTOR) as u16;
         let buf = &mut out[done..done + sectors as usize * layout::SECTOR];
         if !br(cap, lba + 1 + (done / layout::SECTOR) as u64, sectors, buf) {
+            sys::debug_write(b"[storaged] app payload read failed\n");
             return None;
         }
         h.update(&buf[..take]);
@@ -559,10 +562,12 @@ fn validate_and_load_app(
         &h.finalize(),
         &hdr_sec[layout::APP_HDR_MAC_OFF..layout::APP_HDR_MAC_END],
     ) {
+        sys::debug_write(b"[storaged] app MAC invalid\n");
         return None;
     }
     let digest = sha256::sha256(&out[..len]);
     if !layout::constant_time_eq(&digest, &hdr.payload_sha) {
+        sys::debug_write(b"[storaged] app digest invalid\n");
         return None;
     }
     let signed = layout::app_signing_message(
@@ -572,6 +577,7 @@ fn validate_and_load_app(
         &hdr.payload_sha,
     );
     if ed25519::verify(pubkey, &signed, &hdr.signature) != Ok(()) {
+        sys::debug_write(b"[storaged] app signature invalid\n");
         return None;
     }
     Some(app_entry_from_header(hdr))
