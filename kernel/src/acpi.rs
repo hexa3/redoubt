@@ -88,7 +88,13 @@ pub fn pm_timer(rsdp: Option<u64>) -> Option<PmTimer> {
     };
     // X_PM_TMR_BLK (generic address struct at 208) if it points to an io
     // port, otherwise the old PM_TMR_BLK at offset 76.
-    let port = rd_u32(fadt + 76) as u64;
+    let mut port = 0u64;
+    if len >= 220 && rd::<1>(fadt + 208)[0] == 1 {
+        port = rd_u64(fadt + 212);
+    }
+    if port == 0 {
+        port = rd_u32(fadt + 76) as u64;
+    }
     if port == 0 || port > 0xffff {
         return None;
     }
