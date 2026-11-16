@@ -207,7 +207,11 @@ pub fn on_tick() {
         if status & 0x01 == 0 {
             break;
         }
-        crate::input::on_scancode(crate::serial::port_in(0x60));
+        let byte = crate::serial::port_in(0x60);
+        // bit 5: byte came from the aux (mouse/touchpad) port, drop it
+        if status & 0x20 == 0 {
+            crate::input::on_scancode(byte);
+        }
     }
 }
 
