@@ -1,7 +1,8 @@
 //! polling nvme driver: one controller, namespace 1, one io queue pair.
 //!
 //! like the ata driver this is dumb on purpose: no interrupts (INTx is
-//! off and no MSI is set up), i just poll the completion queue phase bit,
+//! off and no MSI is set up), i just poll the completion queue phase bit with
+//! tsc timeouts,
 //! and there's a single 4 KiB bounce buffer for data. all of it runs with
 //! interrupts off inside syscalls.
 //!
@@ -15,6 +16,7 @@ use spin::Mutex;
 use x86_64::PhysAddr;
 
 use crate::kprintln;
+use crate::lapic::{deadline_after_us, deadline_passed};
 use crate::paging::phys_to_virt;
 
 const REG_CAP: u64 = 0x00;
@@ -37,12 +39,15 @@ const OP_READ: u8 = 0x02;
 
 /// entries per queue (also limited by CAP.MQES)
 const QDEPTH: u16 = 16;
+/// timeout per command
+const CMD_TIMEOUT_US: u64 = 5_000_000;
 /// sectors per command: one bounce page of 512 byte blocks
 const CHUNK: u16 = 8; // todo: prp lists
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NvmeError {
     NoController,
+    Timeout,
     Status(u16),
     Unsupported,
     OutOfMemory,
@@ -125,7 +130,8 @@ impl Controller {
         self.w32(off + 4, (v >> 32) as u32);
     }
 
-    fn wait_ready(&self, want: bool) -> Result<(), NvmeError> {
+    fn wait_ready(&self, want: bool, timeout_us: u64) -> Result<(), NvmeError> {
+        let deadline = deadline_after_us(timeout_us);
         loop {
             let csts = self.r32(REG_CSTS);
             if csts & CSTS_CFS != 0 && want {
@@ -133,6 +139,9 @@ impl Controller {
             }
             if (csts & CSTS_RDY != 0) == want {
                 return Ok(());
+            }
+            if deadline_passed(deadline) {
+                return Err(NvmeError::Timeout);
             }
             core::hint::spin_loop();
         }
@@ -168,6 +177,7 @@ impl Controller {
         let sq_doorbell = regs + 0x1000 + (2 * q.qid as u64) * stride;
         unsafe { write_volatile(sq_doorbell as *mut u32, q.sq_tail as u32) };
 
+        let deadline = deadline_after_us(CMD_TIMEOUT_US);
         let cqe = (q.cq + q.cq_head as u64 * 16) as *const u32;
         loop {
             let dw3 = unsafe { read_volatile(cqe.add(3)) };
@@ -190,6 +200,9 @@ impl Controller {
                     Err(NvmeError::Status(status))
                 };
             }
+            if deadline_passed(deadline) {
+                return Err(NvmeError::Timeout);
+            }
             core::hint::spin_loop();
         }
     }
@@ -210,6 +223,7 @@ impl Controller {
         // on real drives. widen it before adding 1
         let mqes = (cap & 0xffff) as u32 + 1;
         c.doorbell_stride = 4 << ((cap >> 32) & 0xf);
+        let timeout_us = (((cap >> 24) & 0xff).max(1)) * 500_000;
         if cap >> 37 & 1 == 0 || (cap >> 48) & 0xf != 0 || c.doorbell_stride > 0x1000 {
             // no nvm command set, no 4 KiB pages, or doorbells
             // past the 16 KiB register window mapped in init()
@@ -223,14 +237,14 @@ impl Controller {
         if cc & CC_EN != 0 {
             c.w32(REG_CC, cc & !CC_EN);
         }
-        c.wait_ready(false)?;
+        c.wait_ready(false, timeout_us)?;
 
         c.w32(REG_AQA, ((qsize as u32 - 1) << 16) | (qsize as u32 - 1));
         c.w64(REG_ASQ, c.admin.sq_phys);
         c.w64(REG_ACQ, c.admin.cq_phys);
         // IOCQES=16B (2^4), IOSQES=64B (2^6), MPS=4KiB, nvm command set
         c.w32(REG_CC, (4 << 20) | (6 << 16) | CC_EN);
-        c.wait_ready(true)?;
+        c.wait_ready(true, timeout_us)?;
 
         c.buf_phys = alloc_zeroed_page()?;
         c.buf = phys_to_virt(PhysAddr::new(c.buf_phys)).as_u64();
