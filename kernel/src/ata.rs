@@ -285,16 +285,23 @@ pub fn write_sectors(idx: u64, lba: u64, count: u16, buf: &[u8]) -> Result<(), A
     )
 }
 
-/// reboot with the 8042 keyboard controller reset line. qemu does it
+/// reboot with the 8042 keyboard controller reset line (qemu and most pcs),
+/// then the chipset reset register at 0xCF9 for machines where the
+/// keyboard controller cant do the reset line.
 pub fn machine_reboot() -> ! {
+    interrupts::disable();
     loop {
-        interrupts::disable();
         // wait for the input buffer to be empty, then pulse the reset line
         let mut spins = 100_000;
         while spins > 0 && unsafe { Port::<u8>::new(0x64).read() } & 0x02 != 0 {
             spins -= 1;
         }
         unsafe { Port::<u8>::new(0x64).write(0xFE) };
+        // 0xCF9: bit 1 = system reset, bit 2 = do it. 0x06 = hard reset
+        unsafe {
+            Port::<u8>::new(0xCF9).write(0x02);
+            Port::<u8>::new(0xCF9).write(0x06);
+        }
         core::hint::spin_loop();
     }
 }
