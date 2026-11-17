@@ -77,6 +77,25 @@ fn rdtsc() -> u64 {
     unsafe { core::arch::x86_64::_rdtsc() }
 }
 
+/// tsc ticks per second (0 if not calibrated)
+pub fn tsc_hz() -> u64 {
+    TSC_HZ.load(Ordering::Relaxed)
+}
+
+/// tsc value `us` microseconds from now. if not calibrated it uses a safe
+/// 4 GHz guess.
+pub fn deadline_after_us(us: u64) -> u64 {
+    let hz = match tsc_hz() {
+        0 => 4_000_000_000,
+        hz => hz,
+    };
+    rdtsc().saturating_add(us.saturating_mul(hz) / 1_000_000)
+}
+
+pub fn deadline_passed(deadline: u64) -> bool {
+    rdtsc() >= deadline
+}
+
 /// measure how fast the apic timer and tsc go over ~10ms of a known clock.
 /// `wait_10ms` busy waits 10ms and returns false if the clock is dead.
 fn measure(wait_10ms: impl FnOnce() -> bool) -> Option<(u64, u64)> {
