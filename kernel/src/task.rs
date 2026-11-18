@@ -256,7 +256,13 @@ pub fn spawn_user(
             pages: elf_pages + stack_pages,
         });
     });
-    kprintln!("[redoubt] spawned '{}' tid={}", name, id);
+    kprintln!(
+        "[redoubt] spawned '{}' tid={} entry={entry:#x} cr3={:#x} caps={}",
+        name,
+        id,
+        cr3.as_u64(),
+        caps.len()
+    );
     crate::sched::make_ready(id, false);
     Ok(id)
 }
