@@ -160,6 +160,7 @@ fn main() -> ! {
         let covered = manifest.iter().any(|e| {
             e.name_len == name.len()
                 && e.name[..e.name_len] == **name
+                && e.len == elf.len()
                 && e.sha == sha256::sha256(elf)
         });
         if !covered {
