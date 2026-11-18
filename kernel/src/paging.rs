@@ -293,6 +293,10 @@ static MMIO_END: AtomicU64 = AtomicU64::new(0);
 ///
 /// boot only: has to run before the first address space is registered.
 pub fn map_mmio(phys: u64, len: u64) -> Option<VirtAddr> {
+    assert!(
+        ADDRESS_SPACES.lock().is_empty(),
+        "map_mmio after address spaces exist"
+    );
     if MMIO_NEXT.load(Ordering::Relaxed) == 0 {
         // pick an empty higher half slot, away from the kernel stack
         // region (task.rs) and whatever the bootloader already put there.
