@@ -432,6 +432,7 @@ fn abort_ipc_for_exiting_task(tid: usize) {
         });
         if woke {
             sched::make_ready(caller, true);
+            kprintln!("[redoubt] tid {caller}: IPC peer {tid} exited before reply");
         }
     }
 }
