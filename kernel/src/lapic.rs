@@ -145,7 +145,8 @@ fn wait_pit_10ms() -> bool {
 }
 
 fn plausible(apic_hz: u64, tsc_hz: u64) -> bool {
-    apic_hz != 0 && tsc_hz != 0
+    (1_000_000..=10_000_000_000).contains(&apic_hz)
+        && (100_000_000..=20_000_000_000).contains(&tsc_hz)
 }
 
 fn calibrate(rsdp: Option<u64>) -> Option<(u64, u64, &'static str)> {
