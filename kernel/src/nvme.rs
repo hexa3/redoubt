@@ -375,12 +375,14 @@ pub fn init() -> bool {
         return false;
     };
     let Some(bar) = crate::pci::memory_bar(f, 0) else {
+        kprintln!("[redoubt] nvme: controller without a memory BAR");
         return false;
     };
     crate::pci::enable_mmio_dma(f);
     // 16 KiB covers the registers plus the doorbells for queues 0 and 1 at any
     // doorbell stride up to 4 KiB (bring_up refuses bigger strides)
     let Some(regs) = crate::paging::map_mmio(bar, 0x4000) else {
+        kprintln!("[redoubt] nvme: cannot map registers");
         return false;
     };
     match Controller::bring_up(regs.as_u64()) {
