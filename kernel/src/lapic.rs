@@ -118,10 +118,21 @@ fn measure(wait_10ms: impl FnOnce() -> bool) -> Option<(u64, u64)> {
 fn wait_pm_10ms(pm: acpi::PmTimer) -> bool {
     let target = (PM_TIMER_HZ / 100) as u32;
     let start = pm.read();
+    let mut last = start;
+    let mut stuck = 0u32;
     loop {
         let now = pm.read();
         if now.wrapping_sub(start) & pm.mask >= target {
             return true;
+        }
+        if now == last {
+            stuck += 1;
+            if stuck > 10_000_000 {
+                return false; // counter not running
+            }
+        } else {
+            stuck = 0;
+            last = now;
         }
     }
 }
