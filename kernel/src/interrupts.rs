@@ -109,9 +109,9 @@ extern "x86-interrupt" fn stack_segment_handler(frame: InterruptStackFrame, code
     halt_on_fault();
 }
 
-extern "x86-interrupt" fn general_protection_handler(frame: InterruptStackFrame, _code: u64) {
+extern "x86-interrupt" fn general_protection_handler(frame: InterruptStackFrame, code: u64) {
     kprintln!(
-        "[redoubt] EXC #GP general protection fault at {:#x}",
+        "[redoubt] EXC #GP general protection fault (code={code:#x}) at {:#x}",
         frame.instruction_pointer.as_u64()
     );
     halt_on_fault();
