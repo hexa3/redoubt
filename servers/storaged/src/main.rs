@@ -1404,6 +1404,8 @@ fn handle_config(st: &mut State, console: CapSlot, req: &[u8]) -> alloc::vec::Ve
         select_verified_slot(st, layout::SlotId::A)
     } else if req == b"select-slot b confirm" {
         select_verified_slot(st, layout::SlotId::B)
+    } else if req == b"select-slot a" || req == b"select-slot b" {
+        b"err: confirmation required".to_vec()
     } else if req == b"install-app" {
         install_app(st, console)
     } else if let Some(name) = strip_prefix(req, b"remove-app ") {
