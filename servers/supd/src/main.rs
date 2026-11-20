@@ -88,7 +88,7 @@ fn push_num(out: &mut alloc::vec::Vec<u8>, mut v: u64) {
 }
 
 /// get the signed roster from storaged. calls wait until storaged
-/// listens. the order garantees it got spawned before us.
+/// listens. the order guarantees it got spawned before us.
 fn load_roster(query: CapSlot, out: &mut alloc::vec::Vec<Service>) {
     let count = match query.call(msg::pack(b"roster-count")) {
         Ok(w) => core::str::from_utf8(&msg::unpack(&w))
