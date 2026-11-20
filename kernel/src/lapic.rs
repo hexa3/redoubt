@@ -200,6 +200,9 @@ pub fn init(rsdp: Option<u64>, vector: u8, hz: u32) -> bool {
     if base & X2APIC_ENABLE != 0 {
         // firmware left it in x2apic mode, the xapic mmio is off then
         MODE.store(MODE_X2APIC, Ordering::Relaxed);
+    } else if l1.ecx & (1 << 21) != 0 {
+        unsafe { crate::wrmsr(IA32_APIC_BASE, base | APIC_ENABLE | X2APIC_ENABLE) };
+        MODE.store(MODE_X2APIC, Ordering::Relaxed);
     } else {
         if base & APIC_ENABLE == 0 {
             unsafe { crate::wrmsr(IA32_APIC_BASE, base | APIC_ENABLE) };
