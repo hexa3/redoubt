@@ -1346,6 +1346,7 @@ fn read_audit_record(st: &State, seq: u64) -> alloc::vec::Vec<u8> {
     push_num(&mut v, tick);
     v.push(b' ');
     v.extend_from_slice(data);
+    v.truncate(38); // fits in an ipc message with room to spare
     v
 }
 
