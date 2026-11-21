@@ -297,11 +297,18 @@ pub fn machine_reboot() -> ! {
             spins -= 1;
         }
         unsafe { Port::<u8>::new(0x64).write(0xFE) };
+        let deadline = crate::lapic::deadline_after_us(100_000);
+        while !crate::lapic::deadline_passed(deadline) {
+            core::hint::spin_loop();
+        }
         // 0xCF9: bit 1 = system reset, bit 2 = do it. 0x06 = hard reset
         unsafe {
             Port::<u8>::new(0xCF9).write(0x02);
             Port::<u8>::new(0xCF9).write(0x06);
         }
-        core::hint::spin_loop();
+        let deadline = crate::lapic::deadline_after_us(100_000);
+        while !crate::lapic::deadline_passed(deadline) {
+            core::hint::spin_loop();
+        }
     }
 }
