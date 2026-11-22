@@ -274,7 +274,10 @@ pub fn new_address_space() -> Option<PhysAddr> {
     }
     // kernel stacks are per task and get allocated after their owner's space
     // exists. map all the other tasks' stacks in here too.
-    replay_kstacks(new_frame).ok()?;
+    if replay_kstacks(new_frame).is_err() {
+        free_user_subtree(new_frame);
+        return None;
+    }
     register_address_space(new_frame);
     Some(new_frame)
 }
