@@ -9,7 +9,7 @@
 use alloc::collections::VecDeque;
 use core::sync::atomic::{AtomicBool, Ordering};
 
-const QUEUE_CAP: usize = 256;
+const QUEUE_CAP: usize = 64;
 
 static QUEUE: spin::Mutex<VecDeque<u8>> = spin::Mutex::new(VecDeque::new());
 static SHIFT: AtomicBool = AtomicBool::new(false);
