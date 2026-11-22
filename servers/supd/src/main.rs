@@ -281,6 +281,10 @@ fn supervise(
                 line.extend_from_slice(b" code ");
                 push_num(&mut line, code);
                 audit(query, &line, b"");
+            } else {
+                line.extend_from_slice(b"unknown-child ");
+                push_num(&mut line, tid);
+                audit(query, &line, b"");
             }
         }
 
