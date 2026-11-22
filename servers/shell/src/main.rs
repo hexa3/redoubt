@@ -124,7 +124,13 @@ fn execute(
                 l1.push(b'/');
                 push_num(&mut l1, st.frames_total);
                 l1.push(b'\n');
-                console.print(&l1)
+                let ok = console.print(&l1);
+                let mut l2: alloc::vec::Vec<u8> = b"my pages: ".to_vec();
+                push_num(&mut l2, st.my_pages);
+                l2.extend_from_slice(b"; tasks: ");
+                push_num(&mut l2, st.ntasks as u64);
+                l2.push(b'\n');
+                console.print(&l2) && ok
             }
             Err(_) => console.print(b"stats unavailable\n"),
         },
