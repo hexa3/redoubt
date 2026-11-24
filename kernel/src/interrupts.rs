@@ -16,6 +16,9 @@ pub const KEYBOARD_IRQ: u8 = PIC_1_OFFSET + 1; // vector 33
 
 pub static TICKS: AtomicU64 = AtomicU64::new(0);
 
+/// scheduler tick rate, no matter wich timer does it
+pub const TICK_HZ: u32 = 100;
+
 /// true when the local apic timer runs the tick (then the 8259 pic is
 /// all masked and the keyboard gets polled every tick instead of IRQ1).
 static APIC_TICK: AtomicBool = AtomicBool::new(false);
@@ -311,13 +314,16 @@ pub fn init(rsdp: Option<u64>) {
     idt.load();
     // remap the pics to vectors 32..48 before anything turns on interrupts
     unsafe { PICS.lock().initialize() };
-    if crate::lapic::init(rsdp, TIMER_IRQ, 100) {
+    // use the local apic timer if we can. the 8254 pit is turned off on a lot of
+    // newer laptops, and then the scheduler freezes right after boot.
+    if crate::lapic::init(rsdp, TIMER_IRQ, TICK_HZ) {
         unsafe { PICS.lock().write_masks(0xff, 0xff) };
         APIC_TICK.store(true, Ordering::Relaxed);
         return;
     }
+    kprintln!("[redoubt] no usable local APIC timer; falling back to the PIT");
     // unmask only what i actually handle: pit (0), keyboard (1) and the
     // cascade line (2). everything else stays quiet.
     unsafe { PICS.lock().write_masks(0b1111_1000, 0xff) };
-    pit_init(100);
+    pit_init(TICK_HZ);
 }
