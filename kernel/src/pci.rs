@@ -64,14 +64,17 @@ pub fn find_class(class: u8, subclass: u8, prog_if: u8) -> Option<Function> {
     None
 }
 
-/// physical base of memory BAR `n`. None for io BARs
+/// physical base of memory BAR `n` (64 bit BARs too). None for io BARs
 pub fn memory_bar(f: Function, n: u8) -> Option<u64> {
     let off = 0x10 + n * 4;
     let lo = read32(f, off);
     if lo & 1 != 0 {
         return None;
     }
-    let base = (lo & !0xf) as u64;
+    let mut base = (lo & !0xf) as u64;
+    if (lo >> 1) & 0b11 == 0b10 {
+        base |= (read32(f, off + 4) as u64) << 32;
+    }
     (base != 0).then_some(base)
 }
 
