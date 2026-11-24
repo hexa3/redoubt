@@ -171,6 +171,9 @@ fn fetch_program(fs: CapSlot, name: &[u8]) -> Result<alloc::vec::Vec<u8>, u64> {
         Ok(v) => v,
         Err(_) => return Err(17),
     };
+    if len > 1024 * 1024 {
+        return Err(17);
+    }
 
     let mut buf: alloc::vec::Vec<u8> = alloc::vec::Vec::with_capacity(len);
     while buf.len() < len {
