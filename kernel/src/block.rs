@@ -6,7 +6,8 @@
 //! exactly one gpt partition with the redoubt type guid below. only that
 //! partition's lba range is ever reachable: every request gets checked
 //! against it before it goes to the controller. if there's no such
-//! partition, there is no disk 1 and it runs without storage.
+//! partition (or more than one), there is no disk 1 and it runs without
+//! storage.
 
 use spin::Mutex;
 
@@ -90,7 +91,7 @@ fn le64(b: &[u8], off: usize) -> u64 {
     u64::from_le_bytes(b[off..off + 8].try_into().unwrap())
 }
 
-/// find the redoubt partition in the gpt, and check the
+/// find the one redoubt partition in the gpt, and check the
 /// header and entry crcs first.
 fn find_volume_partition() -> Result<Window, &'static str> {
     let disk_sectors = crate::nvme::CONTROLLER
@@ -141,6 +142,7 @@ fn find_volume_partition() -> Result<Window, &'static str> {
         return Err("gpt entries crc mismatch");
     }
 
+    let mut found: Option<Window> = None;
     for i in 0..n_entries {
         let e = &entries[i * entry_size..(i + 1) * entry_size];
         if e[0..16] != REDOUBT_VOLUME_TYPE {
@@ -151,12 +153,15 @@ fn find_volume_partition() -> Result<Window, &'static str> {
         if first < 34 || last < first || last >= disk_sectors {
             return Err("redoubt partition has invalid bounds");
         }
-        return Ok(Window {
+        if found.is_some() {
+            return Err("more than one redoubt partition");
+        }
+        found = Some(Window {
             first,
             sectors: last - first + 1,
         });
     }
-    Err("none with the redoubt type guid")
+    found.ok_or("none with the redoubt type guid")
 }
 
 pub fn drive_present(idx: u64) -> bool {
