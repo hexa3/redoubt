@@ -1,0 +1,13 @@
+Vendored copy of bootloader 0.11.17 (crates.io) with its UEFI loader
+(bootloader-x86_64-uefi 0.11.17) placed in ./uefi so build.rs builds it from
+here instead of downloading it.
+
+Local changes:
+  * uefi/src/main.rs: defines `wcslen`, which current nightly
+    compiler-builtins no longer provides; the loader fails to link without it.
+  * build.rs: drops a rerun-if-changed on the non-vendored `common` dir.
+  * removed: .github, tests, docs, the readmes and changelog,
+    rust-toolchain.toml and lint configs.
+
+Remove this directory and the [patch.crates-io] entry in ../../Cargo.toml
+once an upstream release links on current nightly.
