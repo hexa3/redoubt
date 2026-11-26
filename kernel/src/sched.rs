@@ -201,6 +201,8 @@ pub fn park_idle() -> ! {
                 kprintln!("[redoubt]   tid {:>2}  {:<8}  {:?}", t.id, t.name, t.state);
             }
         });
+        let (used, total) = crate::frame::stats();
+        kprintln!("[redoubt] frames held {used}/{total}");
     }
     core::sync::atomic::fence(core::sync::atomic::Ordering::SeqCst);
     // get off the dying task's address space and its kernel stack before
