@@ -12,5 +12,15 @@ fn main() {
         .create_disk_image(&bios_path)
         .unwrap();
 
+    // uefi: a gpt disk image (for usb sticks and qemu/ovmf) and also a loose
+    // folder with the loader (`bootloader`) and `kernel-x86_64`.
+    let uefi_path = out_dir.join("uefi.img");
+    let uefi = bootloader::UefiBoot::new(&kernel);
+    uefi.create_disk_image(&uefi_path).unwrap();
+    let uefi_dir = out_dir.join("uefi-files");
+    uefi.create_pxe_tftp_folder(&uefi_dir).unwrap();
+
     println!("cargo:rustc-env=REDOUBT_BIOS_PATH={}", bios_path.display());
+    println!("cargo:rustc-env=REDOUBT_UEFI_PATH={}", uefi_path.display());
+    println!("cargo:rustc-env=REDOUBT_UEFI_DIR={}", uefi_dir.display());
 }
