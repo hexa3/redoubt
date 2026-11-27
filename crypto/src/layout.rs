@@ -242,6 +242,9 @@ pub fn parse_slot_header(hdr: &[u8]) -> Option<SlotHeader> {
     }
     let slot = SlotId::from_num(hdr[8] as u32)?;
     let state = hdr[9];
+    if state > SLOT_STATE_BAD {
+        return None;
+    }
     Some(SlotHeader {
         slot,
         state,
