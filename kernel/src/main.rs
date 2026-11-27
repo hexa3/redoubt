@@ -70,7 +70,8 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
     }
 
     frame::init(&boot_info.memory_regions);
-    kprintln!("[redoubt] frame allocator ready");
+    let (alloc, total) = frame::stats();
+    kprintln!("[redoubt] frame allocator ready ({alloc}/{total} frames used)");
 
     kprintln!("[redoubt] init: gdt");
     gdt::init();
