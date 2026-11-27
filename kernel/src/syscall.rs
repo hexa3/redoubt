@@ -176,7 +176,10 @@ pub unsafe extern "sysv64" fn handle_user_fault(
             x86_64::instructions::hlt();
         }
     };
-    kprintln!("[redoubt] tid {tid} faulted; terminating");
+    kprintln!(
+        "[redoubt] tid {tid} faulted: exception #{vector} at {:#x}; terminating",
+        frame.rip
+    );
     // keep fault exits different from normal exit codes
     exit_task(tid, 0x100 + vector)
 }
