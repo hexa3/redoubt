@@ -250,7 +250,7 @@ fn app_cmd(
             req.extend_from_slice(name);
             call_print(console, sup, &req)
         }
-        _ => console.print(b"?\n"),
+        _ => console.print(b"usage: app install|list|run|remove <name>\n"),
     }
 }
 
