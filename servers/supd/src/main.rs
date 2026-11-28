@@ -390,7 +390,10 @@ fn handle_op(
                     drain_one(services, console, fs, query);
                     return b"ok stopping".to_vec();
                 }
-                _ => return b"ok already-down".to_vec(),
+                _ => {
+                    services[idx].restart = false;
+                    return b"ok already-down".to_vec();
+                }
             }
         }
         return b"err: unknown".to_vec();
