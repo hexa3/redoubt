@@ -21,7 +21,8 @@ impl Screen {
         if x >= self.info.width || y >= self.info.height {
             return;
         }
-        let idx = y * self.info.stride + x * self.info.bytes_per_pixel;
+        // `stride` is in pixels, not bytes (see bootloader_api FrameBufferInfo)
+        let idx = (y * self.info.stride + x) * self.info.bytes_per_pixel;
         if idx + self.info.bytes_per_pixel > self.buf.len() {
             return;
         }
@@ -60,7 +61,7 @@ impl Screen {
     }
 
     fn scroll(&mut self) {
-        let line_bytes = self.info.stride * 8;
+        let line_bytes = self.info.stride * self.info.bytes_per_pixel * 8;
         if self.buf.len() > line_bytes {
             self.buf.copy_within(line_bytes.., 0);
         }
