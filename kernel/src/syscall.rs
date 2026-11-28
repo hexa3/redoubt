@@ -143,7 +143,8 @@ pub fn dispatch(frame_ptr: *mut TrapFrame) -> *mut TrapFrame {
         num::KILL => sys_kill(frame_ptr, tid, a[0]),
         num::BLOCK_READ => block_io(frame_ptr, tid, a, false),
         num::BLOCK_WRITE => block_io(frame_ptr, tid, a, true),
-        _ => {
+        other => {
+            kprintln!("[redoubt] tid {tid}: unknown syscall {other:#x}");
             frame.rax = u64::MAX;
             frame_ptr
         }
