@@ -428,7 +428,10 @@ fn cmd_updpack(args: &[String]) -> Result<(), String> {
     if corrupt {
         println!("staged CORRUPTED package gen {gen} ({sha_hex}) - device must reject");
     } else {
-        println!("staged package gen {gen}");
+        println!(
+            "staged package gen {gen}, {} bytes, payload sha {sha_hex}",
+            payload.len()
+        );
     }
     Ok(())
 }
