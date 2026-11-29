@@ -1,7 +1,9 @@
 //! text console on the framebuffer the bootloader gives us.
 //!
-//! 8x8 glyphs (kernel/src/font.rs), one text cell per 8x8 pixel block.
-//! the bootloader maps the framebuffer in the kernel's higher half.
+//! 8x8 glyphs (kernel/src/font.rs), drawn bigger by a whole number. a text
+//! cell is 8 pixels wide and CELL_H tall (two empty rows between lines),
+//! times the scale. the bootloader maps the framebuffer in the kernel's
+//! higher half.
 
 use core::fmt;
 
@@ -14,6 +16,8 @@ struct Screen {
     info: FrameBufferInfo,
     cols: usize,
     rows: usize,
+    /// how much to scale the glyphs (1 or 2)
+    scale: usize,
 }
 
 impl Screen {
@@ -51,11 +55,21 @@ impl Screen {
 
     fn draw_char(&mut self, row: usize, col: usize, ch: u8) {
         let g = (ch as usize) & 0x7f;
-        for gy in 0..8 {
-            let bits = FONT8X8[g * 8 + gy];
-            for gx in 0..8 {
-                let on = bits & (0x80 >> gx) != 0;
-                self.put_pixel(col * 8 + gx, row * 8 + gy, if on { FG } else { BG });
+        let k = self.scale;
+        for gy in 0..CELL_H * k {
+            let glyph_row = gy / k;
+            let bits = if glyph_row < 8 {
+                FONT8X8[g * 8 + glyph_row]
+            } else {
+                0
+            };
+            for gx in 0..8 * k {
+                let on = bits & (0x80 >> (gx / k)) != 0;
+                self.put_pixel(
+                    col * 8 * k + gx,
+                    row * CELL_H * k + gy,
+                    if on { FG } else { BG },
+                );
             }
         }
     }
@@ -82,6 +96,9 @@ impl Screen {
     }
 }
 
+/// text cell height before scaling: 8 glyph rows plus 2 for spacing
+const CELL_H: usize = 10;
+
 const FG: [u8; 3] = [0xC8, 0xC8, 0xC8];
 const BG: [u8; 3] = [0x10, 0x12, 0x18];
 
@@ -90,8 +107,9 @@ static CURSOR: spin::Mutex<(usize, usize)> = spin::Mutex::new((0, 0));
 
 pub fn init(fb: bootloader_api::info::FrameBuffer) {
     let info = fb.info();
-    let cols = info.width / 8;
-    let rows = info.height / 8;
+    let scale = if info.width >= 1600 { 2 } else { 1 };
+    let cols = info.width / (8 * scale);
+    let rows = info.height / (CELL_H * scale);
     // 'static thanks to into_buffer, the bootloader mapping never goes away
     let buf: &'static mut [u8] = fb.into_buffer();
     kprintln!(
@@ -110,6 +128,7 @@ pub fn init(fb: bootloader_api::info::FrameBuffer) {
             info,
             cols,
             rows,
+            scale,
         })
     });
     // clear to the background now that the screen is ours
