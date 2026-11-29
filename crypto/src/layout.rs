@@ -175,6 +175,9 @@ pub fn superblock_valid(key: &[u8; 32], sb: &[u8]) -> bool {
 }
 
 pub fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
     let mut acc = 0u8;
     for i in 0..a.len() {
         acc |= a[i] ^ b[i];
