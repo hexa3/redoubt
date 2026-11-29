@@ -1021,6 +1021,9 @@ fn select_verified_slot(st: &mut State, target: layout::SlotId) -> alloc::vec::V
         return b"err: pointer write".to_vec();
     }
 
+    let mut audit = b"recovery select ".to_vec();
+    audit.push(if target.num() == 1 { b'A' } else { b'B' });
+    audit_raw(st, &audit);
     let mut out = b"ok selected ".to_vec();
     out.push(if target.num() == 1 { b'A' } else { b'B' });
     out.extend_from_slice(b"; reboot");
