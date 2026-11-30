@@ -259,7 +259,7 @@ fn main() -> ! {
         ],
     ) {
         Ok(_t) => say(b"initfs: shell launched\n"),
-        Err(_) => say(b"initfs: shell spawn failed\n"),
+        Err(e) => say_num(b"initfs: SHELL SPAWN FAILED errno ", e, b"\n"),
     }
 
     // exec/fetch loop
