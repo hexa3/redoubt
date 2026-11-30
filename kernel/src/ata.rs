@@ -165,6 +165,9 @@ impl Drive {
     }
 
     fn read_sectors(&self, lba: u64, count: u16, buf: &mut [u8]) -> Result<(), AtaError> {
+        if buf.len() < count as usize * 512 {
+            return Err(AtaError::BadArgs);
+        }
         self.setup_lba48(lba, count)?;
         // todo: pio, one word at a time. dma would be a lot faster
         self.p_out(7, 0x24); // READ SECTORS EXT
