@@ -75,11 +75,13 @@ impl Screen {
     }
 
     fn scroll(&mut self) {
-        let line_bytes = self.info.stride * self.info.bytes_per_pixel * 8;
-        if self.buf.len() > line_bytes {
-            self.buf.copy_within(line_bytes.., 0);
+        let cell = CELL_H * self.scale;
+        let line_bytes = self.info.stride * self.info.bytes_per_pixel * cell;
+        let used = self.rows * line_bytes;
+        if used <= self.buf.len() && used > line_bytes {
+            self.buf.copy_within(line_bytes..used, 0);
         }
-        for y in (self.rows - 1) * 8..self.rows * 8 {
+        for y in (self.rows - 1) * cell..self.rows * cell {
             for x in 0..self.info.width {
                 self.put_pixel(x, y, BG);
             }
