@@ -197,6 +197,9 @@ pub fn parse_config(sec: &[u8]) -> Option<([u8; 32], u64, &[u8])> {
     }
     let gen = u64::from_le_bytes(sec[8..16].try_into().ok()?);
     let len = u16::from_le_bytes(sec[16..18].try_into().ok()?) as usize;
+    if len > CFG_TEXT_MAX {
+        return None;
+    }
     let mut mac = [0u8; 32];
     mac.copy_from_slice(&sec[448..480]);
     Some((mac, gen, &sec[32..32 + len]))
