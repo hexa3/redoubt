@@ -152,6 +152,7 @@ pub fn write_bytes(bytes: &[u8]) {
     for &b in bytes {
         match b {
             b'\n' => s.newline(&mut cur),
+            b'\r' => cur.0 = 0,
             0x08 => {
                 if cur.0 > 0 {
                     cur.0 -= 1;
