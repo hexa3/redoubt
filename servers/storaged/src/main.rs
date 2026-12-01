@@ -1142,6 +1142,11 @@ fn run_update(st: &mut State, console: CapSlot) -> alloc::vec::Vec<u8> {
             audit_raw(st, &line);
             b"err: staging io error".to_vec()
         }
+        19 => {
+            line.extend_from_slice(b"reject stale-generation");
+            audit_raw(st, &line);
+            b"err: stale generation".to_vec()
+        }
         c => {
             line.extend_from_slice(b"agent-exit ");
             push_num(&mut line, c);
