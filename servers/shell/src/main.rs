@@ -212,6 +212,9 @@ fn apps_cmd(console: &Console, query: &CapSlot) -> bool {
             .unwrap_or(0),
         Err(e) => return err_print(console, b"apps failed", e),
     };
+    if count == 0 {
+        return console.print(b"no installed apps\n");
+    }
     for i in 0..count {
         let mut req: alloc::vec::Vec<u8> = b"app-list ".to_vec();
         push_num(&mut req, i as u64);
