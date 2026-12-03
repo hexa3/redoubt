@@ -290,7 +290,7 @@ fn load_elf(cr3: PhysAddr, elf: &[u8]) -> Result<(u64, u64), ()> {
     let phentsize = rd16(elf, 0x36) as usize;
     let phnum = rd16(elf, 0x38) as usize;
 
-    if phnum > 32 {
+    if phnum > 32 || phentsize < 56 {
         return Err(());
     }
     let phend = phoff
