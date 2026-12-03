@@ -27,7 +27,7 @@ struct Waiter {
     buf: u64,
     /// how big the buffer is
     len: usize,
-    /// reader's adress space (to translate through the physmap)
+    /// reader's address space (to translate through the physmap)
     cr3: x86_64::PhysAddr,
 }
 
