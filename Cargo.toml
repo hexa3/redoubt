@@ -15,7 +15,7 @@ bootloader = { path = "vendor/bootloader" }
 
 [workspace]
 exclude = ["vendor"]
-members = ["crypto", "tools/agt", "kernel", "servers/initfs", "servers/console", "servers/hello", "servers/shell", "servers/fault-test", "servers/heart", "servers/storaged", "servers/supd", "servers/updated"]
+members = ["crypto", "tools/redoubt-tools", "kernel", "servers/initfs", "servers/console", "servers/hello", "servers/shell", "servers/fault-test", "servers/heart", "servers/storaged", "servers/supd", "servers/updated"]
 
 [profile.release]
 opt-level = 2

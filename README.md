@@ -1,5 +1,10 @@
 # redoubt - a small, paranoid operating system
 
+[![CI](https://github.com/hexa3/redoubt/actions/workflows/ci.yml/badge.svg)](https://github.com/hexa3/redoubt/actions/workflows/ci.yml)
+[![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
+![Rust nightly](https://img.shields.io/badge/rust-nightly-orange.svg)
+![x86_64](https://img.shields.io/badge/arch-x86__64-lightgrey.svg)
+
 More of my projects at: [sheheryar.xyz/projects](https://sheheryar.xyz/projects)
 
 <img src="pics/boot.png" width="640">
@@ -113,11 +118,12 @@ min-generation=2
 service heart autostart restart
 ```
 
-The app can be any program built for redoubt, like the hello one in `target/x86_64-unknown-none/release/build/redoubt-hello-*/artifact/bin/redoubt_hello`:
+The app can be any program built for redoubt, like the hello one. Its exact folder under `target/` depends on your cargo version, so let `find` grab it:
 
 ```sh
+HELLO=$(find target -path '*artifact/bin/redoubt_hello' -type f | head -n 1)
 cargo run --release -p redoubt-tools -- updpack --image store.img --payload system.txt --gen 2 --key keys/dev/redoubt
-cargo run --release -p redoubt-tools -- apppack --image store.img --elf path/to/redoubt_hello --name greet --version 1 --key keys/dev/redoubt
+cargo run --release -p redoubt-tools -- apppack --image store.img --elf "$HELLO" --name greet --version 1 --key keys/dev/redoubt
 cargo run --release -p redoubt-tools -- inspect --image store.img
 ```
 
@@ -133,6 +139,31 @@ redoubt only touches a partition with exactly that type, and refuses if there's 
 
 NOTE: `mkvol` won't format an image that's already formatted, so delete `store.img` first if you want a fresh disk. Your staged updates and apps go with it.
 
+The build bakes the public key from `keys/dev/redoubt.pub` into the programs that check signatures, so run `keygen` before the first build. To use a key that lives somewhere else, set `REDOUBT_SIGNING_PREFIX=/path/to/key` (without the `.pub`) when you build.
+
+## Tests
+
+The crypto is checked against the official test vectors (FIPS 180-2 for SHA, RFC 4231 for HMAC, RFC 8032 for Ed25519, RFC 8439 for ChaCha20), plus tamper checks and regression tests for two of the bugs below:
+
+```sh
+cargo test -p redoubt-crypto
+```
+
+Every push also builds the tools, the BIOS and UEFI images, and a signed volume with an update and an app staged on it, so the steps above keep working.
+
+## Repository layout
+
+| Folder | What's in it |
+| --- | --- |
+| `kernel/` | the microkernel: paging, scheduler, syscalls, IPC, capabilities, drivers |
+| `userlib/` | the tiny runtime every user program links against |
+| `servers/` | the user mode programs: `initfs`, `console`, `shell`, `storaged`, `supd`, `updated`, `heart`, `hello`, `fault-test` |
+| `crypto/` | SHA-256, SHA-512, HMAC, Ed25519, ChaCha20 and the disk layout, shared by the OS and the host tool |
+| `tools/redoubt-tools/` | the host tool: `keygen`, `mkvol`, `updpack`, `apppack`, `inspect` |
+| `src/`, `build.rs` | glues the kernel and servers into `redoubt-bios.img` and `redoubt-uefi.img` |
+| `vendor/bootloader/` | a patched copy of the `bootloader` crate, see `VENDORED.txt` |
+| `pics/` | the screenshots in this README |
+
 ## Favourite bugs
 
 - ChaCha20 never moved its block counter, so the whole disk was "encrypted" with the same 64 bytes of keystream over and over. The output looked random enough that I didn't question it at first. Once I found it, every disk image I had was useless.
@@ -145,6 +176,14 @@ The first time I booted it on my laptop the text was slanted, because the rows o
 <img src="pics/garbled.png" width="820">
 
 Every row got drawn over the one before it. It took me a day of staring before I multiplied by the 3 bytes per pixel.
+
+## Known limitations
+
+redoubt is a learning project, so to be upfront about where it cuts corners:
+
+- On the dev setup the disk key sits in the superblock in plain text. A real version would keep it in a TPM.
+- The UEFI loader isn't signed, so Secure Boot has to be off.
+- The crypto is hand written and hasn't been audited. It passes the RFC test vectors, but please don't protect anything real with it.
 
 ## What's next
 
@@ -159,4 +198,4 @@ The [OSDev wiki](https://wiki.osdev.org/), which I had open basically every day.
 
 If there are any questions, mail me at hello _at_ sheheryar.xyz :)
 
-redoubt is licensed under Apache-2.0.
+redoubt is licensed under [Apache-2.0](LICENSE).

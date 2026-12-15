@@ -1,5 +1,4 @@
 /target
-redoubt-bios.img
 *.img
 Cargo.lock.orig
 *.log

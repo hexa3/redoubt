@@ -247,7 +247,7 @@ fn cmd_keygen(args: &[String]) -> Result<(), String> {
 
 fn cmd_mkvol(args: &[String]) -> Result<(), String> {
     let image = arg_of(args, "--image").ok_or("mkvol needs --image")?;
-    let key_prefix = arg_of(args, "--key").unwrap_or_else(|| "keys/redoubt-dev".into());
+    let key_prefix = arg_of(args, "--key").unwrap_or_else(|| "keys/dev/redoubt".into());
     let size_mb: u64 = match arg_of(args, "--size-mb") {
         Some(s) => s.parse().map_err(|_| "bad --size-mb")?,
         None => 16,
