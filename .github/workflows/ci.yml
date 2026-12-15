@@ -1,0 +1,39 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # rust-toolchain.toml pins nightly and the x86_64-unknown-none target
+      - name: Install toolchain
+        run: rustup show
+
+      - name: Crypto test vectors
+        run: cargo test -p redoubt-crypto
+
+      - name: Build host tools
+        run: cargo build --release -p redoubt-tools
+
+      # a throwaway key just for CI, the build needs one to embed
+      - name: Make a dev signing key
+        run: cargo run --release -p redoubt-tools -- keygen --out keys/dev/redoubt
+
+      - name: Build BIOS and UEFI images
+        run: cargo run --release -p redoubt-build
+
+      - name: Make, stage and inspect a volume
+        run: |
+          T=target/release/redoubt-tools
+          $T mkvol --image store.img --key keys/dev/redoubt
+          printf '# redoubt system definition v1\ndevice-id=redoubt-dev-01\nmin-generation=2\nservice heart autostart restart\n' > system.txt
+          $T updpack --image store.img --payload system.txt --gen 2 --key keys/dev/redoubt
+          HELLO=$(find target -path '*artifact/bin/redoubt_hello' -type f | head -n 1)
+          $T apppack --image store.img --elf "$HELLO" --name greet --version 1 --key keys/dev/redoubt
+          $T inspect --image store.img
